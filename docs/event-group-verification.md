@@ -22,7 +22,8 @@ are spatial regions, each evaluated within both categories. Both existing shapes
 and their overlap are retained. A union would be a new spatial statistic, would
 need new grid-level reduction and reference values, and cannot be reconstructed
 by averaging the two overlapping saved polygon means. It is not needed to make
-the event-category comparison and is not enabled by this update.
+the event-category comparison. Optional section 8 now adds a separate true-union
+trial alongside both regions; see [the union run guide](combined-union-verification.md).
 
 ## Updated notebooks
 

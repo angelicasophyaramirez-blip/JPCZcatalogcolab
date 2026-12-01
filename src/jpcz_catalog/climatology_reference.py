@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .ensemble_verification import POLYGONS, atomic_json_file, checkpoint, checkpoint_identity
+from .ensemble_verification import POLYGONS, atomic_json_file, checkpoint, checkpoint_identity, verification_regions
 from .weathernext_atlas import normalise_catalog, iso_utc
 
 
@@ -44,6 +44,8 @@ def climatology_definition(schedule, calculation, *, kind, start, end):
         calculation={key: calculation.get(key) for key in ('era5_store', 'domain', 'polygons', 'pressure_hpa', 'diagnostic')},
         field=calculation.get('field', 'divergence'),
         schedule=schedule[['reference_key', 'valid_time_utc']].to_dict('records'))
+    if calculation.get('spatial_union'):
+        definition['calculation']['spatial_union'] = calculation['spatial_union']
     definition = json.loads(json.dumps(definition, sort_keys=True))
     signature = hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()[:16]
     return definition, signature
@@ -57,6 +59,8 @@ def build_saved_climatology(schedule, destination, definition, spec, *, job_runn
     required by CRPSS; failures and unattempted dates remain explicit rather than zero.
     """
     if download_missing and job_runner is None: raise ValueError('Missing-reference retrieval requires the bounded ERA5 worker.')
+    include_union = bool(definition['calculation'].get('spatial_union'))
+    regions = verification_regions(include_union=include_union)
     if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or limit < 1):
         raise ValueError('Reference cases per run must be a positive integer or None.')
     if len(schedule) != definition['expected_targets'] or schedule[['reference_key', 'valid_time_utc']].to_dict('records') != definition['schedule']:
@@ -75,7 +79,7 @@ def build_saved_climatology(schedule, destination, definition, spec, *, job_runn
     def checked(data, target):
         if data.get('valid_time') != target or data.get('reference_product', 'ERA5') != 'ERA5':
             raise ValueError('Reference needs exact-time final ERA5.')
-        if set(data.get('values', {})) != set(POLYGONS) or not np.isfinite(list(data['values'].values())).all():
+        if set(data.get('values', {})) != set(regions) or not np.isfinite(list(data['values'].values())).all():
             raise ValueError('Reference target lacks finite means for both polygons.')
         if data.get('source_store') != definition['calculation']['era5_store']:
             raise ValueError('Reference came from a different ERA5 archive.')
@@ -118,7 +122,7 @@ def build_saved_climatology(schedule, destination, definition, spec, *, job_runn
         if data is None:
             pending.append((row, path, identity, len(statuses)-1))
         else:
-            for region in POLYGONS:
+            for region in regions:
                 values.append(dict(reference_key=row.reference_key, event_number=row.event_number,
                     valid_time_utc=target, polygon=region, field=spec.key, field_title=spec.title,
                     pressure_hpa=spec.level, units=spec.units, value=data['values'][region], reference_product='ERA5'))
@@ -128,9 +132,10 @@ def build_saved_climatology(schedule, destination, definition, spec, *, job_runn
         attempted += 1
         progress(f'Climatology ERA5 {attempted}: {row.valid_time_utc}; one target in a bounded worker')
         try:
-            data = checked(job_runner('reference', dict(valid_time=row.valid_time_utc, allow_era5t=False, spec=spec.__dict__)), row.valid_time_utc)
+            data = checked(job_runner('reference', dict(valid_time=row.valid_time_utc, allow_era5t=False, spec=spec.__dict__,
+                **({'include_union': True} if include_union else {}))), row.valid_time_utc)
             atomic_json_file(path, dict(request=identity, data=data))
-            for region in POLYGONS:
+            for region in regions:
                 values.append(dict(reference_key=row.reference_key, event_number=row.event_number,
                     valid_time_utc=row.valid_time_utc, polygon=region, field=spec.key, field_title=spec.title,
                     pressure_hpa=spec.level, units=spec.units, value=data['values'][region], reference_product='ERA5'))

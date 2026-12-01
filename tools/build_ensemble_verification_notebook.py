@@ -49,6 +49,11 @@ for source in [ast.get_source_segment(comparison, node) for node in ast.parse(co
                if isinstance(node, ast.ImportFrom) and node.level]:
     comparison = comparison.replace(source, '', 1)
 verification += '\n\n'+comparison
+union = (PACKAGE/'spatial_union.py').read_text()
+for source in [ast.get_source_segment(union, node) for node in ast.parse(union).body
+               if isinstance(node, ast.ImportFrom) and node.level]:
+    union = union.replace(source, '', 1)
+verification += '\n\n'+union
 
 cells = [
     cell("markdown", """
@@ -63,6 +68,9 @@ cells = [
     Each region is evaluated independently for each event category. Neither the detection
     shapes nor the existing scalar caches change. Combining overlapping polygon means
     cannot produce a valid union-area mean without returning to gridded fields.
+    **Section 8** adds an optional true **Combined union** alongside both original
+    regions. Its new checkpoints and reports live in `with_combined_union/`; the
+    existing two-region files are retained. Start with the two-event trial there.
 
     PV-source attribution (upper, interior, surface) remains in the separate piecewise-PV
     analysis described in the proposal. A vortex flag does not assign an upper-level
@@ -613,6 +621,116 @@ cells = [
             display(figure)
             plt.close(figure)
     """),
+    cell('markdown', '''
+    ## 8 · Optional third view: combined union of the two original regions
+
+    Keep the JPCZ polygon and coastal wedge and add their **spatial union**. Each
+    native-grid cell contributes once, including cells in the overlap. This is
+    not the whole map rectangle and not the average of two overlapping means.
+    ERA5 and every WN2 member use the same union mask and cosine-latitude weights.
+
+    The union is another spatial view of the **same events**; it does not increase
+    the independent sample size. All / Vortex / Non-vortex / Unknown comparisons
+    are retained. Larger-area averaging can cancel opposing signs and hide a
+    displacement within the union. A smaller CRPS is not automatically a better
+    coastal forecast; compare it alongside both original regions.
+
+    **First trial:** the build flag is enabled and the event limit is **2** below.
+    After checking those results, set the limit to `None` and rerun to
+    process the remaining selected events. Completed union checkpoints are reused.
+    Set the build flag back to False to replot saved union tables only.
+
+    The original two-region scalar means cannot reconstruct the union. This stage
+    reuses matching regional WN2 input caches; only missing source inputs are read.
+    ERA5 target snapshots may need retrieval because the earlier reference cache
+    contains scalar means, not their gridded fields. The bounded workers and
+    per-member-group checkpoints remain active. No old result folder is overwritten.
+
+    Reliability uses the same prespecified exploratory field threshold as
+    `VERIFY_FIELDS` (default divergence < −2 × 10⁻⁵ s⁻¹), applied separately to the
+    new union. It is not tuned to these results or a validated full-JPCZ detector.
+    CRPSS requires the separate matching three-region reference in 8b below.
+    '''),
+    cell('code', '''
+    # @title 8a · Preview, calculate, or reopen the combined-area comparison
+    import matplotlib.pyplot as plt
+    BUILD_COMBINED_UNION = True  # Two-event trial of this NEW area; False: preview/replot its saved tables only.
+    COMBINED_EVENT_LIMIT = 2  # First trial: 2. Then None for all selected events; checkpoints resume.
+    COMBINED_PROBABILITY_BINS = 5
+    if any(name not in globals() for name in ('selected', 'archive', 'VERIFY_FIELDS', 'base_result_directory')):
+        raise RuntimeError('Run sections 1–3 of this updated notebook first. The original batch need not be rerun.')
+    _footprint, _geometry = plot_union_footprint()
+    display(_footprint)
+    plt.close(_footprint)
+    print('Geometry preview:', _geometry)
+    union_field_runs, union_selected, union_trial = run_union_comparison(
+        selected, archive, OUTPUT_DIR, base_result_directory, VERIFY_FIELDS,
+        build_missing=BUILD_COMBINED_UNION, limit=COMBINED_EVENT_LIMIT,
+        job_runner=make_forecast_job_runner(archive) if BUILD_COMBINED_UNION else None,
+        allow_era5t=ALLOW_ERA5T)
+    union_report_folders = export_union_comparison(union_field_runs, union_selected,
+        n_bins=COMBINED_PROBABILITY_BINS, method='Fixed bins')
+    for _run, _folder in zip(union_field_runs, union_report_folders):
+        print('NEW three-region reports:', _run['directory'])
+        display(pd.read_csv(_folder/'event_category_counts.csv'))
+        for _stem in ('rank_comparison_5groups', 'crps_comparison'):
+            if (_folder/(_stem+'.png')).is_file():
+                display_saved_verification_image(_folder/(_stem+'.png'), max_width=1250)
+        for _lead in LEAD_HOURS:
+            _image = _folder/f'reliability_comparison_combined_union_lead{_lead//24:02d}d.png'
+            if _image.is_file(): display_saved_verification_image(_image, max_width=1100)
+        print('Original two-region reports remain at:', base_result_directory)
+    if not union_field_runs:
+        print('Preview only. Set BUILD_COMBINED_UNION=True above to calculate the two-event trial.')
+    '''),
+    cell('markdown', '''
+    ### 8b · Matching union climatology and CRPSS (optional, after 8a)
+
+    Old reference polygon means cannot supply a union reference. This cell keeps
+    the same frozen reference dates but uses a **new three-region reference folder**.
+    Preview mode reads saved targets and reports pending counts. Enable the build
+    flag only when ready to calculate its missing ERA5 targets. No WN2 fields are
+    retrieved here. After the reference is complete, CRPSS is reported for all three
+    regions and each observed category, using a ratio of mean paired case scores.
+    Until then, reference readiness is shown explicitly; no substitute skill value
+    is calculated from the old two-region reference or from the test events.
+    '''),
+    cell('code', '''
+    # @title 8b · Preview/resume the union reference and report matched CRPSS
+    BUILD_COMBINED_REFERENCE = False
+    COMBINED_REFERENCE_CASES_PER_RUN = 25  # None: all remaining reference targets
+    UNION_CLIMATOLOGY_KIND = globals().get('CLIMATOLOGY_KIND', 'Historical JPCZ cases')
+    UNION_REFERENCE_START_UTC = globals().get('REFERENCE_START_UTC', '2000-01-01')
+    UNION_REFERENCE_END_UTC = globals().get('REFERENCE_END_UTC', '2022-01-01')
+    if not globals().get('union_field_runs'):
+        print('First calculate or reopen the union trial in 8a. No reference data were read.')
+    else:
+        _union_schedule = climatology_schedule(CATALOG_PATH, kind=UNION_CLIMATOLOGY_KIND,
+            start=UNION_REFERENCE_START_UTC, end=UNION_REFERENCE_END_UTC)
+        for _run in union_field_runs:
+            _scores = pd.read_csv(Path(_run['directory'])/'crps_cases.csv', float_precision='round_trip')
+            if _scores.empty:
+                print(_run['id'], ': no complete union cases yet.'); continue
+            _definition, _signature = climatology_definition(_union_schedule, _run['settings'],
+                kind=UNION_CLIMATOLOGY_KIND, start=UNION_REFERENCE_START_UTC, end=UNION_REFERENCE_END_UTC)
+            if pd.Timestamp(_definition['end_utc_exclusive']) > pd.to_datetime(_scores.init_time_utc, utc=True).min():
+                raise ValueError('Union reference overlaps forecast initializations; choose an earlier end.')
+            _reference_dir = OUTPUT_DIR/'climatology'/(_run['id']+'_with_union_'+_signature)
+            _status = build_saved_climatology(_union_schedule, _reference_dir, _definition, _run['spec'],
+                job_runner=make_forecast_job_runner(archive) if BUILD_COMBINED_REFERENCE else None,
+                download_missing=BUILD_COMBINED_REFERENCE, limit=COMBINED_REFERENCE_CASES_PER_RUN)
+            print('Union reference:', _status['completed_targets'], '/', _status['expected_targets'], _reference_dir)
+            for _group in ('All', 'Vortex', 'Non-vortex', 'Unknown'):
+                _skill_dir = Path(_run['directory'])/'crpss'
+                if _group != 'All': _skill_dir = _skill_dir/_group.lower().replace('-', '_')
+                _skill_status, _pairs, _summary = export_crpss_report(_scores, _reference_dir,
+                    _skill_dir, _run['settings'], group=_group)
+                print(_group, ':', _skill_status['status'])
+                if _summary is not None:
+                    display(_summary)
+                    if _group in globals().get('DISPLAY_EVENT_GROUPS', ['Vortex', 'Non-vortex']):
+                        display_saved_verification_image(_skill_dir/'crpss_summary.png', max_width=1250)
+    '''),
 ]
 
 for i, item in enumerate(cells):

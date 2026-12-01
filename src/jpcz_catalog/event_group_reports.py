@@ -13,6 +13,7 @@ from .ensemble_verification import (
     verification_subset, rank_histogram_counts, continuous_ranked_scores,
     continuous_score_summary, reliability_probabilities, reliability_bin_counts,
     atomic_json_file,
+    verification_regions, REGION_TAGS,
 )
 
 EVENT_GROUPS = ('Vortex', 'Non-vortex', 'Unknown')
@@ -81,9 +82,10 @@ def group_rank_comparison(tables):
             frame['percent_of_group'] = 100 * frame.case_count / frame.matched_events
             rows.append(frame)
     frame = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame()
-    fig, axes = plt.subplots(2, 3, figsize=(14, 8.5), sharey=True)
+    regions = verification_regions(tables['case_ranks'])
+    fig, axes = plt.subplots(len(regions), 3, figsize=(14, 4.25*len(regions)), sharey=True, squeeze=False)
     fig.subplots_adjust(left=.07, right=.98, top=.79, bottom=.15, hspace=.46)
-    for region_index, region in enumerate(POLYGONS):
+    for region_index, region in enumerate(regions):
         for lead_index, lead in enumerate(LEAD_HOURS):
             ax = axes[region_index, lead_index]
             for index, group in enumerate(EVENT_GROUPS[:2]):
@@ -116,9 +118,19 @@ def group_crps_comparison(tables):
     summaries = [continuous_score_summary(frame).assign(event_group=group)
                  for group, frame in zip(EVENT_GROUPS, frames) if len(frame)]
     summary = pd.concat(summaries, ignore_index=True) if summaries else pd.DataFrame()
-    fig, axes = plt.subplots(1, 2, figsize=(12, 7.5))
-    fig.subplots_adjust(left=.08, right=.98, top=.78, bottom=.40, wspace=.27)
-    for ax, region in zip(axes, POLYGONS):
+    regions = verification_regions(tables['case_ranks'])
+    if len(regions) > 2:
+        fig = plt.figure(figsize=(10.5, 17))
+        grid = fig.add_gridspec(2*len(regions), 1, height_ratios=[3.1, 1.2]*len(regions),
+            left=.10, right=.97, top=.90, bottom=.10, hspace=.50)
+        axes = [fig.add_subplot(grid[2*i, 0]) for i in range(len(regions))]
+        table_axes = [fig.add_subplot(grid[2*i+1, 0]) for i in range(len(regions))]
+        for table_ax in table_axes: table_ax.axis('off')
+    else:
+        fig, axes = plt.subplots(1, len(regions), figsize=(6*len(regions), 7.5))
+        fig.subplots_adjust(left=.08, right=.98, top=.78, bottom=.40, wspace=.27)
+        table_axes = axes
+    for ax, table_ax, region in zip(axes, table_axes, regions):
         table_rows = []
         for group in EVENT_GROUPS[:2]:
             panel = summary.loc[summary.event_group.eq(group) & summary.polygon.eq(region)].sort_values('lead_days') if len(summary) else pd.DataFrame()
@@ -131,8 +143,9 @@ def group_crps_comparison(tables):
         ax.grid(alpha=.2)
         if ax.lines:
             ax.legend()
-        table = ax.table(cellText=table_rows, colLabels=['Category', 'N', '1 day', '5 days', '10 days'],
-            cellLoc='center', colWidths=[.29, .11, .2, .2, .2], bbox=[0, -.65, 1, .40])
+        table = table_ax.table(cellText=table_rows, colLabels=['Category', 'N', '1 day', '5 days', '10 days'],
+            cellLoc='center', colWidths=[.29, .11, .2, .2, .2],
+            bbox=[0, 0, 1, 1] if len(regions)>2 else [0, -.65, 1, .40])
         table.auto_set_font_size(False); table.set_fontsize(9)
     title = scores.field_title.iloc[0] if len(scores) else 'Selected field'
     units = scores.units.iloc[0] if len(scores) else 'field units'
@@ -214,22 +227,24 @@ def export_event_group_comparisons(runs, catalog=None, *, n_bins=5):
         summary.to_csv(destination / 'group_crps_summary.csv', index=False)
         threshold = run['config'].get('threshold')
         if threshold is not None:
+            regions = verification_regions(tables['case_ranks'])
             frames = [reliability_probabilities(tables['member_values'], verification_subset(tables, group),
-                {region: float(threshold) for region in POLYGONS}, direction=run['config'].get('direction', 'less')).assign(event_group=group)
+                {region: float(threshold) for region in regions}, direction=run['config'].get('direction', 'less')).assign(event_group=group)
                 for group in EVENT_GROUPS]
             probabilities = pd.concat(frames, ignore_index=True)
             probabilities.to_csv(destination / 'group_reliability_probabilities.csv', index=False)
             bin_frames = [reliability_bin_counts(frame, n_bins=n_bins).assign(event_group=group)
                           for group, frame in zip(EVENT_GROUPS, frames) if len(frame)]
             pd.concat(bin_frames, ignore_index=True).to_csv(destination / 'group_reliability_bins.csv', index=False)
-            for region, tag in zip(POLYGONS, ('jpcz_polygon', 'coastal_wedge')):
+            for region in regions:
+                tag = REGION_TAGS[region]
                 for lead in LEAD_HOURS:
                     fig = group_reliability_comparison(probabilities, region, lead, n_bins=n_bins,
                         field_title=str(run['spec'].title))
                     _save_group_figure(fig, destination, f'reliability_comparison_{tag}_lead{lead // 24:02d}d')
         atomic_json_file(destination / 'comparison_settings.json', dict(status='complete', counts=counts,
             category_definition='observed Notebook 35 completed vortex screen',
-            regions='original JPCZ polygon and coastal wedge; neither is an event category',
+            regions=verification_regions(tables['case_ranks']),
             probability_bins=n_bins, rank_bins=5, sources='saved scalar verification tables',
             weather_fields_retrieved=False, pv_source_attribution='separate analysis'))
         destinations.append(destination)

@@ -1,0 +1,82 @@
+# Optional third spatial view in Notebook 37
+
+Section 8 retains the JPCZ polygon and coastal wedge and adds **Combined union**.
+The native-grid inclusion mask is the logical OR of the two original masks.
+Overlapping grid cells contribute once, with the same cosine-latitude weighting
+as the original means. It is not an average of scalar polygon means, a convex
+hull, or the whole rectangular map domain. The geometry preview reads no weather
+data; on its nominal 0.25-degree grid it shows 277 polygon cells, 273 wedge cells,
+33 shared cells and 517 union cells. Actual source-grid counts are saved with the
+verification values.
+
+This is an additional spatial summary of each event, independent of the observed
+Vortex / Non-vortex / Unknown classification. One event still contributes one
+case per region and lead. With all 39 previous cases complete, the rank table
+would have 351 rows (39 x 3 regions x 3 leads), still 39 independent events.
+
+## Run the trial
+
+1. Open the updated Notebook 37 and run setup sections 1-3. Section 8 does not
+   require repeating the old two-region weather batch or optional winter schedule.
+2. In 8a, the defaults are `BUILD_COMBINED_UNION = True` and `COMBINED_EVENT_LIMIT = 2`.
+   Run it to inspect the footprint and calculate a two-event trial. The base
+   `LOAD_SAVED_RESULTS_ONLY` switch can stay True for the original analysis; the
+   separate union build flag explicitly controls this new calculation.
+3. Review the new three-region rank/CRPS comparisons, union reliability diagrams,
+   category counts, coverage/status tables and original-versus-union values.
+4. Set `COMBINED_EVENT_LIMIT = None` and rerun 8a for the remaining selected events.
+   Completed union checkpoints and shared WN2 input caches are reused.
+5. To refresh figures later, set `BUILD_COMBINED_UNION = False`; this uses only
+   saved three-region scalar tables. Leave the limit None for the full saved sample.
+
+Original CSVs, figures and two-region reference files are not overwritten.
+The additional analysis is written below the current catalog/pilot result root:
+
+`with_combined_union/`
+
+This folder has its own raw tables, calculation settings, ranks/CRPS workbook,
+category audit, probability bins, figures and `three_area_event_accounting.csv`.
+Each variable/level remains separate. Raw checkpoint identities include the union
+operation, so two-region means cannot be mistaken for three-region inputs.
+
+## Data access and resumption
+
+Union means require the gridded inputs. Existing two-region scalar CSVs do not
+contain enough information to recover the overlap correction. Matching regional
+WN2 u/v/temperature/etc. input caches are reused from `wn2_shared_inputs`; missing
+inputs are read only after explicit build activation. ERA5 target snapshots may
+need retrieval because its earlier reference checkpoints contain only scalars.
+The original bounded workers, four-member source groups, sixteen-member worker
+lifetimes and per-target/per-lead checkpoints remain in use. Preliminary ERA5T
+references continue to refresh when calculations are explicitly rerun. The old
+two-region reports remain intact even if a newer source revises a preliminary
+reference in this separate analysis.
+
+## Reliability and skill
+
+The trial applies the same prespecified exploratory field threshold as the base
+run (by default signed divergence < -2 x 10^-5 s^-1), separately to all three
+regions. This is not a new detector definition and is not tuned for a favorable
+union reliability curve. The union's crossing frequency can differ because its
+spatial mean has a different distribution. Keep event selection, forecast leads,
+member count, variable and units fixed when comparing these views.
+
+CRPSS needs a matching union climatology. In optional 8b, preview the separate
+reference, then enable `BUILD_COMBINED_REFERENCE = True` when ready to calculate
+its missing historical ERA5 targets. The default batch is 25 targets; None means
+all remaining targets. This does not request WN2 data. The reference uses the same
+frozen historical dates but saves all three regional means in a new folder.
+Two-region references are rejected for union scoring. No substitute CRPSS is
+reported while that reference is incomplete. Once complete, All / Vortex /
+Non-vortex / Unknown skill summaries use the ratio of mean paired case scores.
+
+Larger-area averaging can cancel offshore convergence with coastal divergence
+and can hide displacement within the union. A smaller raw CRPS is not by itself
+evidence of improved local/coastal prediction. Retain the two component views.
+
+## Validation
+
+`tests/test_spatial_union.py` checks native-grid overlap counting, weighted means,
+the failure of a naive mean-of-means, unchanged old CSV hashes and values, input
+cache reuse without forecast source decoding, saved-only operation, all three
+regions in the diagnostics, and independent/matching reference requirements.

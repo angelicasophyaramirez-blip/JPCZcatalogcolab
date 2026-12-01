@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .ensemble_verification import POLYGONS, LEAD_HOURS, atomic_json_file, reliability_bin_counts
+from .ensemble_verification import POLYGONS, LEAD_HOURS, atomic_json_file, reliability_bin_counts, verification_regions, REGION_TAGS
 
 CORP_REFERENCE = 'https://www.pnas.org/doi/10.1073/pnas.2016191118'
 CORP_POINT_COLUMNS = ['forecast_probability','case_count','observed_count','empirical_frequency',
@@ -165,8 +165,9 @@ def plot_corp_forecast_counts(points, *, title_suffix='All'):
     """Exact native probability-value counts, saved separately from the CORP graph."""
     import matplotlib.pyplot as plt
     from matplotlib.ticker import PercentFormatter,MaxNLocator
-    fig,axes=plt.subplots(2,3,figsize=(14,7.5),layout='constrained')
-    for r,region in enumerate(POLYGONS):
+    regions=verification_regions(points)
+    fig,axes=plt.subplots(len(regions),3,figsize=(14,3.75*len(regions)),layout='constrained',squeeze=False)
+    for r,region in enumerate(regions):
         for c,lead in enumerate(LEAD_HOURS):
             frame=points.loc[points.polygon.eq(region)&points.lead_days.eq(lead//24)]
             ax=axes[r,c]
@@ -200,7 +201,8 @@ def export_corp_reliability(probabilities, destination, *, title_suffix='All', c
     pd.DataFrame(pool_rows,columns=['polygon','lead_days','pool_id','cases','observed_crossings',
         'distinct_probabilities','forecast_min','forecast_max','mean_forecast_probability','corp_probability']).to_csv(
             destination/'corp_pools.csv',index=False)
-    for polygon,tag in (('JPCZ polygon','jpcz_polygon'),('Coastal wedge','coastal_wedge')):
+    for polygon in verification_regions(probabilities):
+        tag=REGION_TAGS[polygon]
         for lead in LEAD_HOURS:
             stem=f'corp_{tag}_lead{lead//24:02d}d'
             present=not summary.loc[summary.polygon.eq(polygon)&summary.lead_days.eq(lead//24)].empty

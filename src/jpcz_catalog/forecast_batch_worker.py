@@ -27,11 +27,13 @@ def main():
             return FieldSpec(**data)
         if request['kind']=='reference':
             data=era5_polygon_values(payload['valid_time'],open_verification_era5(),
-                allow_era5t=payload['allow_era5t'],spec=spec(payload['spec']))
+                allow_era5t=payload['allow_era5t'],spec=spec(payload['spec']),
+                **({'include_union':True} if payload.get('include_union') else {}))
         elif request['kind']=='forecast_part':
             for name in ('init_time','valid_time'):payload['request'][name]=pd.Timestamp(payload['request'][name])
             data=forecast_polygon_values(archive,payload['request'],spec=spec(payload['spec']),group_cache=payload['group_cache'],
-                member_start=payload['member_start'],member_stop=payload['member_stop'])
+                member_start=payload['member_start'],member_stop=payload['member_stop'],
+                **({'include_union':True} if payload.get('include_union') else {}))
         elif request['kind']=='atlas':
             row=pd.Series(payload['row'])
             for name in ('event_start','event_end','event_peak','target_valid_time'):row[name]=pd.Timestamp(row[name])

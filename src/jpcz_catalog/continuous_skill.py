@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .ensemble_verification import LEAD_HOURS, POLYGONS, atomic_json_file, empirical_ensemble_crps
+from .ensemble_verification import LEAD_HOURS, POLYGONS, atomic_json_file, empirical_ensemble_crps, verification_regions
 
 SCORE_CASE_KEYS = ['review_key', 'polygon', 'lead_hours']
 
@@ -22,7 +22,7 @@ def validate_saved_case_scores(scores):
         raise ValueError('Saved scores and ERA5 values must be finite; CRPS must be nonnegative.')
     for name in ('field', 'pressure_hpa', 'units'):
         if scores[name].nunique(dropna=False) != 1: raise ValueError(f'Keep each {name} in a separate report.')
-    expected = {(region, lead) for region in POLYGONS for lead in LEAD_HOURS}
+    expected = {(region, lead) for region in verification_regions(scores) for lead in LEAD_HOURS}
     for _, frame in scores.groupby('review_key', sort=False):
         if set(zip(frame.polygon, frame.lead_hours)) != expected:
             raise ValueError('Each event must have both polygons and all three leads in the common sample.')
@@ -45,9 +45,11 @@ def matched_climatology_skill(scores, reference, settings, calculation_settings)
     and their difference, not an averageable individual-case skill percentage.
     """
     scores = validate_saved_case_scores(scores)
+    if (len(verification_regions(scores)) > 2) != bool(calculation_settings.get('spatial_union')):
+        raise ValueError('The scored region inventory and spatial_union calculation definition disagree.')
     if not settings.get('complete'): raise ValueError('Reference incomplete: finish its saved schedule before CRPSS.')
     if settings.get('weighting') != 'one target, one equal weight': raise ValueError('Unsupported reference weighting.')
-    for name in ('era5_store', 'domain', 'polygons', 'pressure_hpa', 'diagnostic'):
+    for name in ('era5_store', 'domain', 'polygons', 'pressure_hpa', 'diagnostic', 'spatial_union'):
         actual = json.loads(json.dumps(calculation_settings.get(name), sort_keys=True))
         if settings.get('calculation', {}).get(name) != actual:
             raise ValueError(f'Reference and forecast {name} definitions differ.')
@@ -66,14 +68,16 @@ def matched_climatology_skill(scores, reference, settings, calculation_settings)
         raise ValueError('Climatology must end before every evaluated forecast initialization.')
     expected = int(settings['expected_targets'])
     if expected < 2: raise ValueError('Climatology requires at least two historical targets.')
-    if set(reference.polygon) != set(POLYGONS): raise ValueError('Climatology must cover both polygons.')
+    if set(reference.polygon) != set(verification_regions(scores)):
+        raise ValueError('Climatology must cover both polygons and the union when requested.')
     target_sets = []
     distributions = {}
     for region, frame in reference.groupby('polygon', sort=False):
         if len(frame) != expected: raise ValueError('Reference inventory differs from the complete frozen schedule.')
         target_sets.append(set(zip(frame.reference_key, frame.valid_time_utc)))
         distributions[region] = frame.value.to_numpy(dtype=float)
-    if target_sets[0] != target_sets[1]: raise ValueError('Climatology polygons have different targets.')
+    if any(targets != target_sets[0] for targets in target_sets[1:]):
+        raise ValueError('Climatology polygons have different targets.')
     frozen_targets = {(row['reference_key'], row['valid_time_utc']) for row in settings['schedule']}
     if target_sets[0] != frozen_targets: raise ValueError('Reference values differ from the frozen target list.')
     cases = scores.copy()
@@ -100,12 +104,13 @@ def plot_event_crps(scores, review_key):
     frame = scores.loc[scores.review_key.eq(review_key)]
     if frame.empty: raise ValueError('Event not present in saved scores.')
     first = frame.iloc[0]; time = pd.Timestamp(first.valid_time_utc)
-    fig, axes = plt.subplots(1, 2, figsize=(11.5, 5.8))
+    regions=verification_regions(scores)
+    fig, axes = plt.subplots(1, len(regions), figsize=(5.75*len(regions), 5.8))
     fig.subplots_adjust(left=.08, right=.98, top=.75, bottom=.34, wspace=.29)
     fig.suptitle(f'Event {int(first.event_number)} · CRPS at 1, 5 and 10 days', y=.97, fontsize=16)
     fig.text(.5, .89, f'{first.field_title} · verifying {time:%Y-%m-%d %H:%M} UTC', ha='center', fontsize=11)
     fig.text(.5, .84, 'One score per polygon and lead · all 64 WN2 members · lower is better', ha='center', fontsize=10)
-    for ax, region in zip(axes, POLYGONS):
+    for ax, region in zip(axes, regions):
         panel = frame.loc[frame.polygon.eq(region)].set_index('lead_days').reindex([1, 5, 10])
         ax.plot([1, 5, 10], panel.crps, 'o-', color='#087f8c', label='WN2 CRPS')
         rows = [['WN2 CRPS', *[f'{v:.3f}' for v in panel.crps]]]
@@ -131,10 +136,11 @@ def plot_all_event_crps(scores):
     """Every case is labelled; color shows each case's score rather than a pooled boxplot."""
     import matplotlib.pyplot as plt
     events = scores[['review_key', 'event_number', 'valid_time_utc']].drop_duplicates('review_key')
-    n = len(events); fig, axes = plt.subplots(1, 2, figsize=(11, max(5, .25*n+2.4)), layout='constrained')
+    regions=verification_regions(scores)
+    n = len(events); fig, axes = plt.subplots(1, len(regions), figsize=(5.5*len(regions), max(5, .25*n+2.4)), layout='constrained')
     maximum = float(scores.crps.max()) or 1.
     labels = [f'#{int(r.event_number)} · {pd.Timestamp(r.valid_time_utc):%Y-%m-%d}' for r in events.itertuples()]
-    for ax, region in zip(axes, POLYGONS):
+    for ax, region in zip(axes, regions):
         values = scores.loc[scores.polygon.eq(region)].pivot(index='review_key', columns='lead_days', values='crps')
         values = values.reindex(index=events.review_key, columns=[1, 5, 10])
         artist = ax.imshow(values, aspect='auto', vmin=0, vmax=maximum, cmap='YlGnBu', interpolation='nearest')
@@ -255,9 +261,10 @@ def export_crpss_report(scores, reference_directory, destination, calculation_se
             (destination/name).unlink(missing_ok=True)
         return status, cases, summary
     cases.to_csv(destination/'crpss_cases.csv', index=False); summary.to_csv(destination/'crpss_summary.csv', index=False)
-    fig, axes = plt.subplots(1, 2, figsize=(11.5, 7))
+    regions=verification_regions(scores)
+    fig, axes = plt.subplots(1, len(regions), figsize=(5.75*len(regions), 7))
     fig.subplots_adjust(left=.08, right=.98, top=.77, bottom=.39, wspace=.3)
-    for ax, region in zip(axes, POLYGONS):
+    for ax, region in zip(axes, regions):
         panel = summary.loc[summary.polygon.eq(region)].sort_values('lead_days')
         ax.axhline(0, color='#45535e', linestyle='--', linewidth=1)
         ax.plot(panel.lead_days, panel.crpss_percent, 'o-', color='#087f8c')

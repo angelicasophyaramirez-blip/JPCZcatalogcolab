@@ -11,6 +11,7 @@ from .ensemble_verification import (
     checkpoint_identity,
     export_continuous_scores,
     reliability_probabilities,
+    verification_regions, REGION_TAGS,
 )
 from .corp_reliability import export_corp_reliability
 
@@ -82,22 +83,24 @@ def load_saved_verification(destination, *, catalog=None, spec=None):
 
 
 def run_verification_fields(catalog, archive, output_dir, result_directory, configs, *,
-                            saved_only=False,job_runner=None,allow_era5t=False,progress=print):
+                            saved_only=False,job_runner=None,allow_era5t=False,progress=print,
+                            include_union=False):
     """Keep each variable/level's physical units, checkpoints, and plots independent."""
     results=[]
     for item in verification_field_configs(configs):
         spec=item['spec']
-        destination=Path(result_directory) if item['id']=='divergence_925hpa' else Path(result_directory)/'fields'/item['id']
+        root=Path(result_directory)/'with_combined_union' if include_union else Path(result_directory)
+        destination=root if item['id']=='divergence_925hpa' else root/'fields'/item['id']
         progress(f"Field {spec.title} | {'saved tables only' if saved_only else 'resume missing inputs'}")
         if saved_only:
             tables,settings=load_saved_verification(destination,catalog=catalog,spec=spec)
-            expected=json.loads(json.dumps(checkpoint_identity(archive,spec),sort_keys=True))
+            expected=json.loads(json.dumps(checkpoint_identity(archive,spec,include_union=include_union),sort_keys=True))
             if any(settings.get(key)!=value for key,value in expected.items()):
                 raise ValueError('Saved verification settings differ from this source/field configuration. '
                                  'Use the original settings or retrieve the new configuration explicitly.')
         else:
             tables,settings=run_ensemble_verification(catalog,archive,output_dir,spec=spec,
-                job_runner=job_runner,allow_era5t=allow_era5t,progress=progress)
+                job_runner=job_runner,allow_era5t=allow_era5t,progress=progress,include_union=include_union)
             destination.mkdir(parents=True,exist_ok=True)
             for name,frame in tables.items():
                 temporary=destination/f'.{name}.tmp.csv';frame.to_csv(temporary,index=False);temporary.replace(destination/f'{name}.csv')
@@ -224,7 +227,7 @@ def _fixed_reliability_matches(folder, probabilities, n_bins):
         pd.testing.assert_frame_equal(saved[columns].sort_values(keys).reset_index(drop=True),
             probabilities[columns].sort_values(keys).reset_index(drop=True),check_dtype=False,check_exact=True)
         stems=['reliability_diagrams','forecast_probability_counts',
-               *[f'reliability_{tag}_lead{lead//24:02d}d' for tag in ('jpcz_polygon','coastal_wedge') for lead in LEAD_HOURS]]
+               *[f'reliability_{REGION_TAGS[region]}_lead{lead//24:02d}d' for region in verification_regions(probabilities) for lead in LEAD_HOURS]]
         return all((folder/f'{stem}.{ext}').is_file() for stem in stems for ext in ('png','pdf'))
     except (OSError,ValueError,KeyError,AssertionError):return False
 
@@ -242,7 +245,8 @@ def export_field_reliability(runs, *, n_bins=10, method='Fixed bins', consistenc
             continue
         for group in ('All','Vortex','Non-vortex','Unknown'):
             folder=Path(run['directory'])/'event_conditioned'/group.lower().replace('-','_')
-            thresholds={region:float(threshold) for region in POLYGONS}
+            regions=verification_regions(run['tables']['case_ranks'],include_union=bool(run.get('settings',{}).get('spatial_union')))
+            thresholds={region:float(threshold) for region in regions}
             direction=run['config'].get('direction','less')
             p=reliability_probabilities(run['tables']['member_values'],verification_subset(run['tables'],group),
                 thresholds,direction=direction)

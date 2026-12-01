@@ -47,6 +47,10 @@ independently of the offshore/coastal averaging regions. See the
 [event-group verification update](../docs/event-group-verification.md) for saved-only
 replotting, five-bin displays, optional ensemble PV verification and category PDFs.
 
+Notebook 37 section 8 optionally adds the **Combined union** as a third spatial
+view, with overlap counted once and a separate cache/report/reference profile.
+See [the combined-area trial guide](../docs/combined-union-verification.md).
+
 Design rule:
 
 - notebooks should orchestrate the workflow

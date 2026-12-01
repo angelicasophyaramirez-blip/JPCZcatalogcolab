@@ -28,17 +28,37 @@ DIVERGENCE_SPEC = FIELD_PRESETS["divergence"]
 DIVERGENCE_COLUMN = "divergence_1e5_s-1"
 RANK_GROUPS = ("1–13", "14–26", "27–39", "40–52", "53–65")
 CHECKPOINT_VERSION = 1
+COMBINED_REGION = 'Combined union'
+REGION_TAGS = {'JPCZ polygon': 'jpcz_polygon', 'Coastal wedge': 'coastal_wedge', COMBINED_REGION: 'combined_union'}
 
 
-def polygon_divergence(field):
+def verification_regions(frame=None, *, include_union=False):
+    """Keep both original regions; add the union only for its explicit analysis."""
+    if frame is not None and 'polygon' in frame:
+        present = set(frame.polygon.dropna())
+        if present - set(REGION_TAGS):
+            raise ValueError('Unknown verification region.')
+        include_union = include_union or COMBINED_REGION in present
+    return [*POLYGONS, *([COMBINED_REGION] if include_union else [])]
+
+
+def spatial_union_settings():
+    return dict(name=COMBINED_REGION, operation='logical OR of the two original native-grid masks',
+                overlap_counted_once=True, weighting='cos(latitude) per included native grid cell')
+
+
+def polygon_divergence(field, *, include_union=False):
     """Area-weighted means on the native grid, independently for each polygon."""
     from matplotlib.path import Path as PolygonPath
 
     lon, lat = np.meshgrid(field.lon.values, field.lat.values)
     points = np.column_stack((lon.ravel(), lat.ravel()))
-    means, counts = {}, {}
+    means, counts, masks = {}, {}, {}
     for region, vertices in POLYGONS.items():
-        mask = PolygonPath(vertices).contains_points(points).reshape(lon.shape)
+        masks[region] = PolygonPath(vertices).contains_points(points).reshape(lon.shape)
+    if include_union:
+        masks[COMBINED_REGION] = np.logical_or.reduce(list(masks.values()))
+    for region, mask in masks.items():
         weights = np.cos(np.deg2rad(lat[mask]))
         values = field.values[..., mask]
         if not mask.any() or not np.isfinite(values).all():
@@ -55,7 +75,7 @@ def open_verification_era5():
     return xr.open_zarr(ERA5_STORE, chunks=None, storage_options={"token": "anon"})
 
 
-def era5_polygon_values(valid_time, era5, *, allow_era5t=False, spec=None):
+def era5_polygon_values(valid_time, era5, *, allow_era5t=False, spec=None, include_union=False):
     """Evaluate the selected field at the exact ERA5 time and pressure level."""
     spec = spec or DIVERGENCE_SPEC
     target = utc_naive(valid_time)
@@ -90,14 +110,14 @@ def era5_polygon_values(valid_time, era5, *, allow_era5t=False, spec=None):
         winds = winds.sortby('level')
     field = (derive_field(winds, spec, VERIFICATION_DOMAIN) if spec.key in DERIVED_FIELDS
              else convert_field(winds, spec)).value
-    means, counts = polygon_divergence(field)
+    means, counts = polygon_divergence(field, **({'include_union': True} if include_union else {}))
     return {"valid_time": iso_utc(target), "source_store": ERA5_STORE, "polygon_cells": counts,
             "reference_product": product, "archive_last_updated": str(era5.attrs.get('last_updated', '')),
             "values": {region: float(value) for region, value in means.items()}}
 
 
 def forecast_polygon_values(archive, request, progress=print, *, spec=None, group_cache=None,
-                            member_start=0, member_stop=64):
+                            member_start=0, member_stop=64, include_union=False):
     """Read groups of native WN2 samples and immediately reduce each field to two means."""
     spec = spec or DIVERGENCE_SPEC
     store, ds = archive.run(request["init_time"])
@@ -113,7 +133,8 @@ def forecast_polygon_values(archive, request, progress=print, *, spec=None, grou
     if not (0<=member_start<member_stop<=ENSEMBLE_SIZE and member_start%4==0 and member_stop%4==0):
         raise ValueError('Member ranges must cover complete native four-member groups.')
     sizes = (4,) * ((member_stop-member_start)//4)
-    values = {region: [] for region in POLYGONS}
+    regions = verification_regions(include_union=include_union)
+    values = {region: [] for region in regions}
     start = member_start
     for size in sizes:
         end = start + size
@@ -122,18 +143,20 @@ def forecast_polygon_values(archive, request, progress=print, *, spec=None, grou
             lead_hours=int(request['lead_hours']), members=labels[start:end], field=spec.key, level=spec.level,
             units=spec.units, domain=VERIFICATION_DOMAIN, polygons=POLYGONS,
             diagnostic=diagnostic_settings(ds, spec, VERIFICATION_DOMAIN)),sort_keys=True))
+        if include_union:
+            identity['spatial_union'] = spatial_union_settings()
         path = Path(group_cache)/f'group_{start:02d}_{end:02d}.json' if group_cache else None
         def calculate_group():
             block = forecast_input_group(archive,store,ds,request,spec,
                 diagnostic_domain(ds,VERIFICATION_DOMAIN),start,end,level_stencil=stencil)
             field = (derive_field(block, spec, VERIFICATION_DOMAIN) if spec.key in DERIVED_FIELDS
                      else convert_field(block, spec)).value
-            means, counts = polygon_divergence(field)
+            means, counts = polygon_divergence(field, **({'include_union': True} if include_union else {}))
             return dict(values={region:np.asarray(value).tolist() for region,value in means.items()},
                         polygon_cells=counts)
         group, _ = checkpoint(path, identity, calculate_group) if path else (calculate_group(), False)
         counts = group['polygon_cells']
-        for region in POLYGONS:
+        for region in regions:
             if len(group['values'][region]) != size or not np.isfinite(group['values'][region]).all():
                 raise ValueError('Invalid saved member-group values.')
             values[region].extend(group['values'][region])
@@ -143,7 +166,7 @@ def forecast_polygon_values(archive, request, progress=print, *, spec=None, grou
             "polygon_cells": counts, "values": values}
 
 
-def checkpoint_identity(archive, spec=None):
+def checkpoint_identity(archive, spec=None, *, include_union=False):
     """Reuse verified values only with the same fields, polygons and source configuration."""
     spec = spec or DIVERGENCE_SPEC
     result = {
@@ -154,6 +177,8 @@ def checkpoint_identity(archive, spec=None):
     }
     if spec != DIVERGENCE_SPEC:
         result.update(field=spec.key, units=spec.units)
+    if include_union:
+        result['spatial_union'] = spatial_union_settings()
     return result
 
 
@@ -217,10 +242,13 @@ def case_identity(row):
 
 
 def run_ensemble_verification(catalog, archive, output_dir, *, era5_reader=open_verification_era5,
-                              allow_era5t=False, progress=print, spec=None, job_runner=None):
+                              allow_era5t=False, progress=print, spec=None, job_runner=None,
+                              include_union=False):
     """Checkpoint one ERA5 target and each WN2 run/lead independently."""
     spec = spec or DIVERGENCE_SPEC
-    identity = checkpoint_identity(archive, spec)
+    identity = checkpoint_identity(archive, spec, include_union=include_union)
+    regions = verification_regions(include_union=include_union)
+    region_options = {'include_union': True} if include_union else {}
     signature = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:16]
     cache = Path(output_dir) / "checkpoints" / signature
     member_rows, reference_rows, rank_rows, status_rows = [], [], [], []
@@ -245,8 +273,8 @@ def run_ensemble_verification(catalog, archive, output_dir, *, era5_reader=open_
                     pass
             reference, cached = checkpoint(
                 reference_path, {"valid_time": event["valid_time_utc"]},
-                lambda: (job_runner('reference', dict(valid_time=iso_utc(target), allow_era5t=allow_era5t, spec=spec.__dict__))
-                         if job_runner else era5_polygon_values(target, era5_reader(), allow_era5t=allow_era5t, spec=spec)),
+                lambda: (job_runner('reference', dict(valid_time=iso_utc(target), allow_era5t=allow_era5t, spec=spec.__dict__, **region_options))
+                         if job_runner else era5_polygon_values(target, era5_reader(), allow_era5t=allow_era5t, spec=spec, **region_options)),
             )
             reference_rows.extend([
                 {**event, "polygon": region, "pressure_hpa": spec.level,
@@ -255,7 +283,7 @@ def run_ensemble_verification(catalog, archive, output_dir, *, era5_reader=open_
                  **({DIVERGENCE_COLUMN:reference['values'][region]} if spec.key=='divergence' else {}),
                  "polygon_cells": reference["polygon_cells"][region], "source_store": reference["source_store"],
                  "reference_product": reference.get('reference_product', 'ERA5')}
-                for region in POLYGONS
+                for region in regions
             ])
             ref_status = "cached" if cached else "computed"
             ref_error = ""
@@ -277,15 +305,15 @@ def run_ensemble_verification(catalog, archive, output_dir, *, era5_reader=open_
                     cache / f"wn2_{stamp}_lead{lead:03d}h.json",
                     {"init_time": timing["init_time_utc"], "lead_hours": lead, "valid_time": event["valid_time_utc"]},
                     lambda: (job_runner('forecast',dict(request={k:iso_utc(v) if isinstance(v,pd.Timestamp) else v
-                        for k,v in request.items()}, spec=spec.__dict__, group_cache=str(cache/f'groups_{stamp}_{lead:03d}h')))
+                        for k,v in request.items()}, spec=spec.__dict__, group_cache=str(cache/f'groups_{stamp}_{lead:03d}h'), **region_options))
                         if job_runner else forecast_polygon_values(archive, request, progress, spec=spec,
-                            group_cache=cache/f'groups_{stamp}_{lead:03d}h')),
+                            group_cache=cache/f'groups_{stamp}_{lead:03d}h', **region_options)),
                 )
                 members = forecast["members"]
                 if len(members) != ENSEMBLE_SIZE or len(set(members)) != ENSEMBLE_SIZE:
                     raise ValueError("Forecast checkpoint does not contain 64 distinct members.")
                 case_values, case_ranks = [], []
-                for region in POLYGONS:
+                for region in regions:
                     values = np.asarray(forecast["values"][region], dtype=float)
                     if values.shape != (ENSEMBLE_SIZE,) or not np.isfinite(values).all():
                         raise ValueError(f"{region} does not contain 64 finite member values.")
@@ -319,7 +347,7 @@ def run_ensemble_verification(catalog, archive, output_dir, *, era5_reader=open_
             temporary = progress_path.with_suffix('.tmp.csv')
             pd.DataFrame(status_rows).to_csv(temporary,index=False)
             temporary.replace(progress_path)
-        common_sample = len(event_ranks) == len(LEAD_HOURS) * len(POLYGONS)
+        common_sample = len(event_ranks) == len(LEAD_HOURS) * len(regions)
         for record in event_ranks:
             record["in_common_sample"] = common_sample
         rank_rows.extend(event_ranks)
@@ -341,7 +369,7 @@ def rank_histogram_counts(ranks, *, grouped=True):
     n_events = complete.review_key.nunique()
     bin_width = 13 if grouped else 1
     records = []
-    for region in POLYGONS:
+    for region in verification_regions(ranks):
         for lead in LEAD_HOURS:
             matched = complete.loc[(complete.polygon == region) & (complete.lead_hours == lead)]
             counts = np.bincount(matched.era5_rank.to_numpy(dtype=int), minlength=ENSEMBLE_SIZE + 2)[1:]
@@ -364,8 +392,9 @@ def plot_rank_histograms(ranks, *, grouped=True, title_suffix='All events'):
     n_events = complete.review_key.nunique()
     largest_bin = bins.case_count.max()
     expectation = bins.uniform_expected_count.iloc[0]
-    fig, axes = plt.subplots(2, 3, figsize=(15, 8), sharey=True, layout="constrained")
-    for r, region in enumerate(POLYGONS):
+    regions = verification_regions(ranks)
+    fig, axes = plt.subplots(len(regions), 3, figsize=(15, 4 * len(regions)), sharey=True, layout="constrained", squeeze=False)
+    for r, region in enumerate(regions):
         for c, lead in enumerate(LEAD_HOURS):
             ax = axes[r, c]
             matched = complete.loc[(complete.polygon == region) & (complete.lead_hours == lead)]
@@ -655,9 +684,10 @@ def plot_crps_summary(scores, *, title_suffix='All'):
     if scores[['field','pressure_hpa','units']].drop_duplicates().shape[0]!=1:
         raise ValueError('Plot each CRPS variable and level separately.')
     summary=continuous_score_summary(scores);first=scores.iloc[0]
-    fig=plt.figure(figsize=(13,8.5))
-    grid=fig.add_gridspec(2,2,height_ratios=[3.2,1.7],left=.08,right=.97,top=.79,bottom=.10,hspace=.27,wspace=.28)
-    for column,region in enumerate(POLYGONS):
+    regions=verification_regions(scores)
+    fig=plt.figure(figsize=(6.5*len(regions),8.5))
+    grid=fig.add_gridspec(2,len(regions),height_ratios=[3.2,1.7],left=.08,right=.97,top=.79,bottom=.10,hspace=.27,wspace=.28)
+    for column,region in enumerate(regions):
         ax=fig.add_subplot(grid[0,column]);table_ax=fig.add_subplot(grid[1,column])
         region_summary=summary.loc[summary.polygon.eq(region)].set_index('lead_days').reindex([1,5,10])
         samples=[scores.loc[scores.polygon.eq(region)&scores.lead_days.eq(lead),'crps'].to_numpy() for lead in (1,5,10)]
@@ -751,7 +781,7 @@ def reliability_probabilities(members, ranks, thresholds, *, sample='event_condi
     """
     if sample not in ('event_conditioned', 'scheduled_winter'):
         raise ValueError('Unknown reliability sampling design.')
-    if set(thresholds) != set(POLYGONS) or not np.isfinite(list(thresholds.values())).all():
+    if set(thresholds) != set(verification_regions(ranks, include_union=COMBINED_REGION in thresholds)) or not np.isfinite(list(thresholds.values())).all():
         raise ValueError('Supply one finite snapshot threshold in the selected field units per polygon.')
     if direction not in ('less','greater'):raise ValueError('Choose less or greater for the probability threshold.')
     keys = ['review_key', 'polygon', 'lead_hours']
@@ -791,7 +821,7 @@ def reliability_bin_counts(probabilities, *, n_bins=10):
     if not isinstance(n_bins, int) or n_bins < 2:
         raise ValueError('Use at least two probability bins.')
     rows = []
-    for region in POLYGONS:
+    for region in verification_regions(probabilities):
         for lead in LEAD_HOURS:
             subset = probabilities.loc[probabilities.polygon.eq(region) & probabilities.lead_hours.eq(lead)]
             if subset.empty:
@@ -871,8 +901,8 @@ def plot_reliability_diagrams(probabilities, *, n_bins=10, title_suffix='All', r
     from matplotlib.lines import Line2D
     from matplotlib.ticker import PercentFormatter
     if probabilities.empty:raise ValueError('No complete cases for reliability.')
-    regions=list(POLYGONS) if region is None else [region]
-    if any(item not in POLYGONS for item in regions):raise ValueError('Unknown verification polygon.')
+    regions=verification_regions(probabilities) if region is None else [region]
+    if any(item not in REGION_TAGS for item in regions):raise ValueError('Unknown verification polygon.')
     leads=list(LEAD_HOURS) if lead_hours is None else [lead_hours]
     if any(lead not in LEAD_HOURS for lead in leads):raise ValueError('Choose an exact configured forecast lead.')
     single=len(leads)==1
@@ -943,8 +973,9 @@ def plot_forecast_probability_counts(probabilities, *, n_bins=10, title_suffix='
     from matplotlib.ticker import PercentFormatter,MaxNLocator
     if probabilities.empty:raise ValueError('No complete cases for forecast counts.')
     counts=reliability_bin_counts(probabilities,n_bins=n_bins)
-    fig,axes=plt.subplots(2,3,figsize=(15,8.5),layout='constrained')
-    for r,region in enumerate(POLYGONS):
+    regions=verification_regions(probabilities)
+    fig,axes=plt.subplots(len(regions),3,figsize=(15,4.25*len(regions)),layout='constrained',squeeze=False)
+    for r,region in enumerate(regions):
         for c,lead in enumerate(LEAD_HOURS):
             ax=axes[r,c];bins=counts.loc[counts.polygon.eq(region)&counts.lead_days.eq(lead//24)]
             ax.bar(50*(bins.probability_from+bins.probability_through),bins.case_count,
@@ -973,10 +1004,11 @@ def export_reliability(tables, destination, thresholds, *, sample='event_conditi
     if not probabilities.empty:
         summary = reliability_panel_statistics(probabilities,n_bins=n_bins)
         summary.to_csv(destination / 'reliability_summary.csv', index=False)
-        figures=[('reliability_diagrams',None,None),('reliability_jpcz_polygon','JPCZ polygon',None),
-                 ('reliability_coastal_wedge','Coastal wedge',None)]
+        regions=verification_regions(probabilities)
+        figures=[('reliability_diagrams',None,None)]
+        figures.extend((f'reliability_{REGION_TAGS[polygon]}',polygon,None) for polygon in regions)
         figures.extend((f'reliability_{tag}_lead{lead//24:02d}d',polygon,lead)
-                       for tag,polygon in (('jpcz_polygon','JPCZ polygon'),('coastal_wedge','Coastal wedge'))
+                       for polygon in regions for tag in [REGION_TAGS[polygon]]
                        for lead in LEAD_HOURS)
         for stem,region,lead in figures:
             fig=plot_reliability_diagrams(probabilities,n_bins=n_bins,title_suffix=group,region=region,
@@ -990,7 +1022,8 @@ def export_reliability(tables, destination, thresholds, *, sample='event_conditi
         # Remove plots from a previous successful run if no current cases remain.
         for name in ('reliability_summary.csv',*[f'{stem}.{ext}' for stem in
             ('reliability_diagrams','reliability_jpcz_polygon','reliability_coastal_wedge','forecast_probability_counts',
-             *[f'reliability_{tag}_lead{lead//24:02d}d' for tag in ('jpcz_polygon','coastal_wedge') for lead in LEAD_HOURS])
+             'reliability_combined_union',
+             *[f'reliability_{tag}_lead{lead//24:02d}d' for tag in REGION_TAGS.values() for lead in LEAD_HOURS])
             for ext in ('png','pdf')]):
             (destination / name).unlink(missing_ok=True)
     atomic_json_file(destination / 'reliability_settings.json', {
