@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 
-REPORT_VERSION = 1
+REPORT_VERSION = 2
 DATES = ('event_start', 'event_end', 'event_peak')
 PHASES = (-12, 0, 12)
 LEADS = (24, 120, 240)
@@ -110,6 +110,36 @@ def _saved_figure(stem):
     return Path(stem).with_suffix('.pdf')  # Keep a missing-file entry for the audit.
 
 
+def load_report_catalog(catalog_path, review_dir, *, refresh_labels):
+    """Read current Notebook 35 labels, using its exact event JSONs, without scanning."""
+    catalog = pd.read_csv(catalog_path)
+    catalog['_identity'] = catalog.apply(report_event_key, axis=1)
+    if catalog._identity.duplicated().any():
+        raise ValueError('Duplicate current catalog event identities.')
+    for name in ('current_catalog_review_inventory.csv', 'case_review_labels.csv'):
+        path = Path(review_dir) / name
+        if not path.is_file():
+            continue
+        saved = pd.read_csv(path)
+        if not set(DATES).issubset(saved):
+            continue
+        saved['_identity'] = saved.apply(report_event_key, axis=1)
+        if saved._identity.duplicated().any():
+            raise ValueError(f'Duplicate review event identities: {path}')
+        saved = saved.set_index('_identity')
+        for column in ('vortex_scan_status', 'vortex_detected', 'vortex_screen_signature', 'case_notes'):
+            if column in saved:
+                current = catalog.get(column, pd.Series(index=catalog.index, dtype=object))
+                catalog[column] = catalog._identity.map(saved[column]).combine_first(current)
+    # Match Notebook 35/36's canonical naive-UTC review_key, not a catalog row number.
+    catalog['review_key'] = catalog.apply(lambda row: '|'.join(
+        pd.to_datetime(row[name], utc=True).tz_localize(None).isoformat() for name in DATES), axis=1)
+    catalog = refresh_labels(catalog.drop(columns='_identity'), review_dir)
+    known = catalog.vortex_scan_status.eq('complete') & catalog.vortex_classification.isin(['Vortex', 'Non-vortex'])
+    catalog['event_group'] = catalog.vortex_classification.where(known, 'Unknown')
+    return catalog
+
+
 def scan_saved_figures(era5_root, wn2_root, manifest_paths=()):
     """Read known export metadata, never guess field/level from image filenames.
 
@@ -194,9 +224,16 @@ def scan_saved_figures(era5_root, wn2_root, manifest_paths=()):
 
 
 def prepare_report_inventory(catalog, assets, *, start=None, end=None, fields=None,
-                             event_numbers=None, members=None, era5_hours=1):
+                             event_numbers=None, members=None, era5_hours=1,
+                             event_groups=None, order_by_group=False):
     """Select events from the catalog, including those without any saved figures."""
     events = catalog.copy()
+    if 'event_group' not in events:
+        events['event_group'] = 'Unknown'
+    if event_groups is not None:
+        if not set(event_groups).issubset({'Vortex', 'Non-vortex', 'Unknown'}):
+            raise ValueError('Choose Vortex, Non-vortex and/or Unknown event groups.')
+        events = events.loc[events.event_group.isin(event_groups)].copy()
     events['event_key'] = events.apply(report_event_key, axis=1)
     if events.event_key.duplicated().any() or events.event_number.duplicated().any():
         raise ValueError('Catalog contains duplicate event identities or numbers.')
@@ -208,6 +245,8 @@ def prepare_report_inventory(catalog, assets, *, start=None, end=None, fields=No
     if event_numbers is not None:
         events = events.loc[events.event_number.isin(event_numbers)]
     events = events.assign(_peak=pd.to_datetime(events.event_peak, utc=True)).sort_values('_peak', kind='stable').drop(columns='_peak').reset_index(drop=True)
+    if order_by_group:
+        events = events.assign(_group=events.event_group.map({'Vortex': 0, 'Non-vortex': 1, 'Unknown': 2})).sort_values('_group', kind='stable').drop(columns='_group').reset_index(drop=True)
     selected = assets.loc[assets.event_key.isin(events.event_key)].copy()
     if members is not None:
         selected = selected.loc[selected.source.eq('ERA5') | selected.member.astype(str).isin(map(str, members))]
@@ -308,7 +347,7 @@ def _source_page(canvas, event, title, source, panels, page_number, page_size):
     canvas.setFont('Helvetica-Bold', 22)
     canvas.drawString(35, height - 40, _safe(f"Event {int(event['event_number'])} | {title}"))
     canvas.setFont('Helvetica', 12)
-    canvas.drawString(35, height - 65, _safe(f"Peak {event['event_peak']} UTC | {source}"))
+    canvas.drawString(35, height - 65, _safe(f"{event.get('event_group', 'Unknown')} | Peak {event['event_peak']} UTC | {source}"))
     _wrapped(canvas, f"Start {event['event_start']} UTC | End {event['event_end']} UTC", 35, height - 88, width - 70, 11)
     canvas.setFillColorRGB(.10, .23, .28)
     overlays = []
@@ -425,7 +464,7 @@ def build_event_report(event, frame, destination, *, required_fields=None):
                     row = matches.iloc[0].to_dict() if len(matches) else None
                     label = ('Peak' if slot == 0 else f'{slot:+d} h from peak') if source == 'ERA5' else f'{slot // 24}-day forecast lead'
                     panels.append((label, row))
-                    audit.append(dict(event_number=event['event_number'], event_key=event['event_key'], field=field,
+                    audit.append(dict(event_number=event['event_number'], event_key=event['event_key'], event_group=event.get('event_group', 'Unknown'), field=field,
                         level_hpa=level, source=source, selection=label, domain=domain, definition=definition,
                         member=member, figure=row['figure'] if row else '',
                         availability='saved' if row and Path(row['figure']).is_file() else 'missing',
@@ -455,7 +494,7 @@ def _merge_reports(rows, destination):
     from pypdf import PdfReader, PdfWriter
     writer = PdfWriter()
     for row in rows:
-        writer.append(str(row['pdf']), outline_item=f"Event {row['event_number']} | {row['event_peak']}")
+        writer.append(str(row['pdf']), outline_item=f"{row.get('event_group', 'Unknown')} | Event {row['event_number']} | {row['event_peak']}")
     temporary = destination.with_suffix('.tmp.pdf')
     with temporary.open('wb') as stream:
         writer.write(stream)
@@ -468,7 +507,8 @@ def _merge_reports(rows, destination):
 
 
 def build_figure_report(events, assets, output_dir, *, required_fields=None,
-                        events_per_volume=10, combine=True, combined_limit_mb=350, progress=print):
+                        events_per_volume=10, combine=True, combined_limit_mb=350,
+                        split_by_group=False, progress=print):
     """Checkpoint each event; create bounded volumes and an optional full PDF.
 
     Original source files are read-only. All output replacement is atomic. An
@@ -509,7 +549,7 @@ def build_figure_report(events, assets, output_dir, *, required_fields=None,
             _atomic_json(dict(signature=signature, pages=len(PdfReader(pdf).pages)), state)
         pages = len(PdfReader(pdf).pages)
         index.append(dict(event_number=int(event['event_number']), event_peak=event['event_peak'],
-            event_key=event['event_key'], pdf=str(pdf), pages=pages, status='reused' if reuse else 'built',
+            event_key=event['event_key'], event_group=event.get('event_group', 'Unknown'), pdf=str(pdf), pages=pages, status='reused' if reuse else 'built',
             missing_slots=int(audit.availability.eq('missing').sum())))
         audits.append(audit)
         _atomic_csv(pd.DataFrame(index), output_dir / 'event_report_index.csv')
@@ -540,8 +580,22 @@ def build_figure_report(events, assets, output_dir, *, required_fields=None,
             _merge_reports(index, full)
             _atomic_json(dict(signature=signature), marker)
         full_created = True
+    category_pdfs = {}
+    if split_by_group:
+        for group in ('Vortex', 'Non-vortex', 'Unknown'):
+            rows = [row for row in index if row['event_group'] == group]
+            if not rows or sum(Path(row['pdf']).stat().st_size for row in rows) / 1024**2 > combined_limit_mb:
+                continue
+            path = output_dir / f"all_events_{group.lower().replace('-', '_')}.pdf"
+            marker = path.with_suffix('.json')
+            signature = _digest([_fingerprint(row['pdf']) for row in rows])
+            if not path.is_file() or not marker.is_file() or json.loads(marker.read_text()).get('signature') != signature:
+                _merge_reports(rows, path)
+                _atomic_json(dict(signature=signature), marker)
+            category_pdfs[group] = str(path)
     summary = dict(events=len(index), pages=sum(row['pages'] for row in index),
         missing_slots=int(report_audit.availability.eq('missing').sum()), volumes=volumes,
+        category_pdfs=category_pdfs,
         combined_pdf=str(full) if full_created else None, source_pdf_mb=round(total_mb, 1),
         combined_note='Created' if full_created else 'Use volumes: combined export disabled or exceeds size limit.',
         output_dir=str(output_dir))

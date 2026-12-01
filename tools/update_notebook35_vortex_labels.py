@@ -89,6 +89,16 @@ for cell in notebook["cells"]:
         assert "Unclassified candidate" not in source
         assert "def vortex_classification(" in source and "'active_screen.json'" in source
     elif cell["cell_type"] == "code" and "def compare_pins" in source:
+        if 'event_group = widgets.Dropdown' not in source:
+            source = source.replace("search = widgets.Text(description='Find:'", "event_group = widgets.Dropdown(options=['All', 'Vortex', 'Non-vortex', 'Unknown'], description='Category:')\nsearch = widgets.Text(description='Find:'", 1)
+            source = source.replace("    previous_key = selector.value\n    total = len(frame)",
+                "    previous_key = selector.value\n    total = len(frame)\n"
+                "    if event_group.value != 'All':\n"
+                "        categories = frame.apply(vortex_classification, axis=1)\n"
+                "        categories = categories.where(categories.isin(['Vortex', 'Non-vortex']), 'Unknown')\n"
+                "        frame = frame.loc[categories.eq(event_group.value)]", 1)
+            source = source.replace("search.observe(refresh_options, names='value')", "search.observe(refresh_options, names='value')\nevent_group.observe(refresh_options, names='value')", 1)
+            source = source.replace("catalog_status, search, selector, event_label_hint", "catalog_status, event_group, search, selector, event_label_hint", 1)
         source = source.replace("_running_v8_vortex_screen_", "_running_v9_vortex_labels_v2_")
         source = source.replace("description='My label:'", "description='Legacy label:'")
         source = source.replace("{value['label'] or 'unclassified candidate'}", "{vortex_classification(value['row'])}")
@@ -99,7 +109,11 @@ for cell in notebook["cells"]:
     elif cell["cell_type"] == "markdown" and source.startswith("# JPCZ manual case review"):
         source = source.split("\n\n**Figure classification labels", 1)[0].rstrip()
         source += ("\n\n**Figure classification labels** follow the event selector. A saved positive vortex result displays "
-                   "**Vortex-associated**. Events without that flag display **Non-vortex-associated**. "
+                   "**Vortex-associated**. A completed negative screen displays **Non-vortex-associated**; "
+                   "unchecked, failed, or ambiguous screens display **Unknown vortex association**. "
+                   "The Category dropdown filters observed vortex/non-vortex cases independently of spatial regions. "
+                   "It filters the browser; the batch cell still uses its explicitly supplied catalog. "
+                   "These flags do not classify upper-level versus boundary-layer forcing; that remains part of the separate PV study. "
                    "The event details and export metadata record the scan status. "
                    "To regenerate a figure, click **Refresh catalog**, select the event and time, and click **Load maps**. "
                    "For the −12 h, peak, and +12 h plots, click **Show 3 times**.\n")

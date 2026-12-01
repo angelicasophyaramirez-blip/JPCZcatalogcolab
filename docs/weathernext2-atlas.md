@@ -54,7 +54,8 @@ There is no nearest-run fallback or ensemble averaging.
 
 The event dropdown, information card, forecast headings, and exported metadata use the
 observed event's saved Notebook 35 vortex-screen result. A saved positive result displays
-**Vortex-associated**. Events without that flag display **Non-vortex-associated**. The
+**Vortex-associated**. Completed negative screens display **Non-vortex-associated**;
+unchecked/failed screens display **Unknown vortex association**. The
 event details and export metadata also record the scan status, including unavailable
 and unchecked results. The titles identify the observed event's association label.
 

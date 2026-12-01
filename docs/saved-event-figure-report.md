@@ -12,6 +12,14 @@ the -12-hour, peak and +12-hour maps, followed by a WN2 page containing the save
 definitions get separate pages. WN2 onset-based targets are labelled with their
 actual valid and initialization times; they are not relabelled as peak times.
 
+The current report also reads Notebook 35's saved active screen and groups events
+as Vortex, Non-vortex or Unknown, without scanning weather data. The default main
+document is ordered by category; `EVENT_GROUPS` can narrow the selection. Separate
+`all_events_vortex.pdf`, `all_events_non_vortex.pdf` and `all_events_unknown.pdf`
+are created for nonempty categories within the size limit. The current summary
+lists the category PDFs actually created. These are observed associations, not
+upper/interior/surface PV-source classifications.
+
 The notebook **does no weather calculation or retrieval**. It reads the shared
 catalog, existing figure metadata and the saved PDF/PNG files. A selected member
 map remains a selected member map; a saved 64-member verification table is not

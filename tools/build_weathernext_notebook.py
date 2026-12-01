@@ -105,11 +105,18 @@ cells = [
 
     **Vortex labels** come from Notebook 35's saved event-screen JSON records, which also
     drive its event selector. A saved positive vortex result displays **Vortex-associated**.
-    Events without that flag display **Non-vortex-associated**. The event details and export
+    A completed negative screen displays **Non-vortex-associated**; unchecked/failed screens
+    display **Unknown vortex association**. Use the **Category** dropdown to browse these
+    observed event groups. The event details and export
     metadata record the scan status.
     Legacy manual `case_label` values do not classify these figures. If multiple screen
     settings folders exist without an active pointer, run **Refresh catalog** in updated
     Notebook 35 to identify its active settings. Event start/end/peak identities must match.
+
+    Vortex/non-vortex are event categories; offshore/coastal map areas are spatial regions.
+    The existing detection polygons remain unchanged. PV-source attribution stays in the
+    separate piecewise-PV analysis. This browser already supports Ertel PV in PVU;
+    a PV map by itself does not assign an upper-/lower-level forcing category.
 
     Enter a Cloud **project ID** if you have one. Leaving it blank uses Google's detected
     project when available. If a project-related permission error appears, set your ID and
@@ -250,9 +257,10 @@ cells = [
     RUN_BATCH = False
     BATCH_LIMIT = None  # use 2 for a small pilot, or None for all selected events
     BATCH_FIELDS = [{'field':'divergence', 'level':925, 'domain':(125.,145.,33.,47.)}]
+    BATCH_EVENT_GROUP = 'All'  # 'Vortex', 'Non-vortex', or 'Unknown'; independent of the browser filter.
     if RUN_BATCH:
         display(export_catalog_single_member(browser, limit=BATCH_LIMIT, fields=BATCH_FIELDS,
-            job_runner=make_forecast_job_runner(archive)))
+            job_runner=make_forecast_job_runner(archive), event_group=BATCH_EVENT_GROUP))
     else:
         print('Batch is off. Use the browser to validate one event first.')
     """),

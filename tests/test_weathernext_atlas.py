@@ -209,6 +209,7 @@ def test_six_panel_invariant_and_member_separated_cache(row, tmp_path):
 
 
 def test_export_six_distinct_panels_and_metadata(row, tmp_path):
+    import matplotlib.pyplot as plt
     panels = make_panels(row, tmp_path / "cache")
     fig = wn.render_event(panels, row, features=False)
     assert len(fig.axes) == 8  # six maps + two color bars
@@ -223,6 +224,7 @@ def test_export_six_distinct_panels_and_metadata(row, tmp_path):
     previous = (path / "overview.png").stat().st_mtime_ns
     wn.export_event(panels, row, tmp_path / "figures", fig, features=False)
     assert (path / "overview.png").stat().st_mtime_ns == previous
+    plt.close(fig)  # This test owns the externally supplied figure, as the browser does.
 
 
 class FakeFS:

@@ -215,13 +215,25 @@ def export_event_crps_reports(scores, destination):
     return index, wide
 
 
-def export_crpss_report(scores, reference_directory, destination, calculation_settings):
+def export_crpss_report(scores, reference_directory, destination, calculation_settings, *, group='All'):
     """No archive access. Missing/partial climatology yields an explicit pending status."""
     import matplotlib.pyplot as plt
     destination = Path(destination); destination.mkdir(parents=True, exist_ok=True)
+    if group not in ('All', 'Vortex', 'Non-vortex', 'Unknown'):
+        raise ValueError('Choose All, Vortex, Non-vortex, or Unknown.')
+    if group != 'All':
+        classification = scores.get('vortex_classification', pd.Series('', index=scores.index))
+        checked = scores.get('vortex_scan_status', pd.Series('', index=scores.index)).eq('complete')
+        categories = pd.Series('Unknown', index=scores.index)
+        for category in ('Vortex', 'Non-vortex'):
+            categories.loc[checked & classification.eq(category)] = category
+        scores = scores.loc[categories.eq(group)].copy()
     reference_directory = Path(reference_directory)
     paths = [reference_directory/'reference_values.csv', reference_directory/'reference_settings.json']
-    if not all(path.is_file() for path in paths):
+    if scores.empty:
+        status = dict(status='no_complete_cases', group=group, message='No complete cases in this observed category.')
+        cases = summary = None
+    elif not all(path.is_file() for path in paths):
         status = dict(status='reference_not_prepared', message='Build the independent ERA5 climatology in section 5c first.')
         cases = summary = None
     else:
@@ -236,6 +248,7 @@ def export_crpss_report(scores, reference_directory, destination, calculation_se
             status = dict(status='complete', reference_directory=str(reference_directory),
                 definition='100 * (1 - mean(model CRPS) / mean(reference CRPS))',
                 sample='identical cases and equal event weights', reference_kind=settings['kind'])
+    status['group'] = group
     atomic_json_file(destination/'crpss_status.json', status)
     if cases is None:
         for name in ('crpss_cases.csv', 'crpss_summary.csv', 'crpss_summary.png', 'crpss_summary.pdf'):
@@ -263,7 +276,7 @@ def export_crpss_report(scores, reference_directory, destination, calculation_se
             cell.set_edgecolor('#d8e1e8')
             if r == 0: cell.set_facecolor('#e8eef3'); cell.set_text_props(weight='bold')
     first = scores.iloc[0]
-    fig.suptitle(f'CRPSS · {first.field_title}\nSkill relative to a frozen historical ERA5 distribution', y=.97, fontsize=14)
+    fig.suptitle(f'CRPSS · {group} · {first.field_title}\nSkill relative to a frozen historical ERA5 distribution', y=.97, fontsize=14)
     fig.text(.5, .84, f"{settings['kind']} · {settings['start_utc'][:10]} to {settings['end_utc_exclusive'][:10]} (end exclusive)",
              ha='center', fontsize=10)
     fig.text(.08, .035, f'Positive: better than reference. CRPS units: {first.units}. '

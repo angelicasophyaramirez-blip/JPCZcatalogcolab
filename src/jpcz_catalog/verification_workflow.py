@@ -14,7 +14,7 @@ from .ensemble_verification import (
 )
 from .corp_reliability import export_corp_reliability
 
-SUPPORTED_VERIFICATION_FIELDS=('divergence','u','v','winds','height','geopotential')
+SUPPORTED_VERIFICATION_FIELDS=('divergence','u','v','winds','height','geopotential','ertel_pv')
 
 
 def verification_field_configs(configs):
@@ -60,10 +60,13 @@ def load_saved_verification(destination, *, catalog=None, spec=None):
             if 'valid_time_utc' in frame and 'target_valid_time' in catalog:
                 targets=pd.to_datetime(catalog.set_index('review_key').target_valid_time,utc=True)
                 frame=frame.loc[pd.to_datetime(frame.valid_time_utc,utc=True,errors='coerce').eq(frame.review_key.map(targets))].copy()
-            labels=[c for c in ('vortex_label','vortex_scan_status','vortex_classification') if c in frame]
+            # Refresh categories even on older saved tables that predate these columns.
+            labels=('vortex_label','vortex_scan_status','vortex_classification')
             for key in labels:
                 column='vortex_plot_label' if key=='vortex_label' else key
                 if column in catalog:frame[key]=frame.review_key.map(catalog.set_index('review_key')[column])
+            if 'event_number' in catalog:
+                frame['event_number'] = frame.review_key.map(catalog.set_index('review_key').event_number)
         tables[name]=frame
     if catalog is not None:
         present=set(zip(tables['batch_status'].get('review_key',[]),tables['batch_status'].get('lead_hours',[])))

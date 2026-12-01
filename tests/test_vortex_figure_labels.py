@@ -35,7 +35,8 @@ def test_only_completed_known_negative_results_are_non_vortex(status,detected,ex
     record = {"vortex_scan_status": status, "vortex_detected": detected,
               "case_label": "Unclassified candidate"}
     assert wn.vortex_classification(record) == expected
-    expected_title = "Vortex-associated" if expected == "Vortex" else "Non-vortex-associated"
+    expected_title = ("Vortex-associated" if expected == "Vortex" else
+                      "Non-vortex-associated" if expected == 'Non-vortex' else 'Unknown vortex association')
     assert wn.vortex_plot_label(record) == expected_title
 
 
@@ -126,7 +127,7 @@ def notebook35_functions():
 @pytest.mark.parametrize('status,detected,expected',[
     ('complete', True, 'Vortex-associated'),
     ('complete', False, 'Non-vortex-associated'),
-    ('not_scanned', None, 'Non-vortex-associated'),
+    ('not_scanned', None, 'Unknown vortex association'),
 ])
 def test_notebook35_titles_use_scan_result_even_when_manual_label_disagrees(row,status,detected,expected):
     import cartopy.crs as ccrs

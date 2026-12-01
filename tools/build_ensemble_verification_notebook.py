@@ -44,14 +44,30 @@ relative_imports=[ast.get_source_segment(workflow,node) for node in ast.parse(wo
                   if isinstance(node,ast.ImportFrom) and node.level]
 for source in relative_imports:workflow=workflow.replace(source,'',1)
 verification += '\n\n'+workflow
+comparison = (PACKAGE/'event_group_reports.py').read_text()
+for source in [ast.get_source_segment(comparison, node) for node in ast.parse(comparison).body
+               if isinstance(node, ast.ImportFrom) and node.level]:
+    comparison = comparison.replace(source, '', 1)
+verification += '\n\n'+comparison
 
 cells = [
     cell("markdown", """
     # Notebook 37 · WeatherNext 2 JPCZ ensemble verification
 
-    Compare **all 64 members** with ERA5 for **925-hPa horizontal divergence** in the offshore
-    JPCZ polygon and coastal wedge, at **1, 5, and 10 days**. Negative values indicate
-    convergence. The two polygons are evaluated independently, including their overlap.
+    Compare **vortex-associated versus non-vortex-associated JPCZ events**, using **all 64
+    WN2 members** and ERA5 at **1, 5, and 10 days**. Start with **925-hPa signed horizontal
+    divergence**; negative values indicate convergence. The observed event categories come
+    from Notebook 35's existing completed vortex screen; unchecked cases remain **Unknown**.
+
+    The **JPCZ polygon and coastal wedge are spatial averaging regions, not event types**.
+    Each region is evaluated independently for each event category. Neither the detection
+    shapes nor the existing scalar caches change. Combining overlapping polygon means
+    cannot produce a valid union-area mean without returning to gridded fields.
+
+    PV-source attribution (upper, interior, surface) remains in the separate piecewise-PV
+    analysis described in the proposal. A vortex flag does not assign an upper-level
+    forcing category. Existing physical composites and case figures can be reused; this
+    update does not require a new composite or a new dynamical classifier.
 
     **Catalog** mode processes all selected events. **Pilot** mode processes one event and
     reports six ERA5 ranks. Each event contributes one rank per polygon and lead. Synced Drive
@@ -60,7 +76,7 @@ cells = [
 
     The default batch is divergence only. Section 3a's `VERIFY_FIELDS` also accepts native
     **u/v components**, wind speed derived from them, geopotential, and geopotential height
-    at a chosen pressure level. Each selection keeps its own units, ranks and diagrams.
+    and **Ertel PV** at a chosen pressure level. Each selection keeps its own units, ranks and diagrams.
     Set `LOAD_SAVED_RESULTS_ONLY = True` after retrieval to rebuild reports from Drive
     tables. Section 5 collects the saved values into one Excel sheet without weather-field
     retrieval or recalculation.
@@ -134,11 +150,15 @@ cells = [
     STUDY_START_UTC = '2023-01-01'  # @param {type:"date"}
     STUDY_END_UTC = ''  # @param {type:"string"} # Optional exclusive UTC date.
     ALLOW_ERA5T = True  # Use and label preliminary references; refresh them on every rerun.
-    LOAD_SAVED_RESULTS_ONLY = False  # True: read saved CSVs only; no weather downloads or field calculations.
+    LOAD_SAVED_RESULTS_ONLY = True  # Default for existing runs: saved CSVs only. Set False to retrieve a new field/event.
     VERIFY_FIELDS = [
         {'field':'divergence', 'level':925, 'threshold':-2.0, 'direction':'less'},
+        # {'field':'ertel_pv', 'level':500, 'threshold':None, 'direction':'greater'},
     ]
-    # Other supported fields: 'u', 'v', 'winds' (speed derived from u/v), 'geopotential', 'height'.
+    # Other supported fields: 'u', 'v', 'winds' (speed derived from u/v), 'geopotential', 'height', 'ertel_pv'.
+    # PV uses temperature/u/v at three matching WN2 pressure levels; units PVU.
+    # Choose a PV reliability threshold from the separate scientific analysis; None avoids inventing one.
+    DISPLAY_EVENT_GROUPS = ['Vortex', 'Non-vortex']  # Optional: add 'All' or 'Unknown'. Both are always saved.
     # Each gets separate ranks, units, checkpoints, and plots. Add a threshold in that field's
     # displayed units before using reliability diagrams; None exports ranks/values only.
     RUN_OVERRIDES = {}
@@ -181,6 +201,8 @@ cells = [
     if RUN_MODE == 'Pilot':
         print('Pilot contributes ONE ERA5 rank to each histogram. Choose Catalog to aggregate all selected events.')
     print('Result folder:', result_directory)
+    print('Observed event categories (not offshore/coastal categories):')
+    display(catalog.assign(event_group=catalog.apply(event_verification_group, axis=1)).groupby('event_group').size().rename('selected_events').reset_index())
     display(catalog[['event_number', 'event_start', 'event_peak', 'target_valid_time',
                      'onset_offset_hours', 'vortex_plot_label']])
     """),
@@ -192,6 +214,9 @@ cells = [
     The fixed 925-hPa fields include any below-ground pressure-level values supplied by the
     datasets. The coastal wedge results should be interpreted with that in mind. The notebook
     reads WN2 members in source chunk groups and saves two means per member and lead.
+    Optional Ertel PV uses the same dry hydrostatic diagnostic already available in
+    Notebook 36, with matching three-pressure stencils for ERA5 and WN2. Four members
+    are calculated at a time. This diagnostic is not piecewise PV inversion.
     Archive arrays use lazy indexing. The notebook selects the exact time, pressure level,
     and region before reading one wind component at a time, with limited read concurrency.
 
@@ -286,19 +311,22 @@ cells = [
     cell("code", """
     # @title 5 · Save field reports and collect all saved values into one Excel sheet
     from IPython.display import Image, display
-    RANK_DISPLAY = '65 ranks'  # @param ["65 ranks", "5 groups"]
+    RANK_DISPLAY = '5 groups'  # @param ["65 ranks", "5 groups"]
     export_field_reports(field_runs, selection_report)
     combined_values, comparison_workbook = consolidate_saved_verification(
         saved_verification_sources(base_result_directory),
         OUTPUT_DIR / 'comparison' if RUN_MODE == 'Catalog' else base_result_directory / 'comparison')
     print('One-sheet comparison:', comparison_workbook)
     print('Rows collected from saved ordered/member/reference CSVs; no weather fields recalculated.')
-    preview = result_directory / ('rank_histograms_65ranks.png' if RANK_DISPLAY == '65 ranks' else 'rank_histograms.png')
-    if preview.is_file(): display_saved_verification_image(preview)
-    else: print('No complete common sample yet. Inspect batch_status.csv for missing inputs.')
-    for _run in field_runs:
-        _crps = _run['directory'] / 'crps_summary.png'
-        if _crps.is_file(): display_saved_verification_image(_crps)
+    comparison_folders = export_event_group_comparisons(field_runs, selected, n_bins=5)
+    for _folder in comparison_folders:
+        print('Observed-category comparison:', _folder)
+        display(pd.read_csv(_folder/'event_category_counts.csv'))
+        for _stem in ('rank_comparison_5groups', 'crps_comparison'):
+            if (_folder/(_stem+'.png')).is_file(): display_saved_verification_image(_folder/(_stem+'.png'), max_width=1200)
+    if RANK_DISPLAY == '65 ranks':
+        preview = result_directory / 'rank_histograms_65ranks.png'
+        if preview.is_file(): display_saved_verification_image(preview)
     """),
     cell("markdown", """
     ## 5b · Every event's CRPS, from saved scores
@@ -402,16 +430,18 @@ cells = [
     if 'climatology_folders' not in globals(): raise RuntimeError('Run the section 5c preview to select the reference folder first.')
     for _run in field_runs:
         _scores = pd.read_csv(Path(_run['directory'])/'crps_cases.csv', float_precision='round_trip')
-        _skill_dir = Path(_run['directory'])/'crpss'
-        _skill_status, _paired_scores, _skill_summary = export_crpss_report(_scores,
-            climatology_folders[_run['id']], _skill_dir, _run['settings'])
-        print(_run['id'], ':', _skill_status)
-        if _skill_summary is not None:
-            display(_skill_summary)
-            display_saved_verification_image(_skill_dir/'crpss_summary.png', max_width=1100)
-            _paired_index, _ = export_event_crps_reports(_paired_scores, _skill_dir/'case_scores')
-            print('Per-event WN2/reference comparison PDF:', _skill_dir/'case_scores/all_events_crps.pdf')
-        print('CRPSS outputs:', _skill_dir)
+        for _group in ('All', 'Vortex', 'Non-vortex', 'Unknown'):
+            _skill_dir = Path(_run['directory'])/'crpss'
+            if _group != 'All': _skill_dir = _skill_dir/_group.lower().replace('-', '_')
+            _skill_status, _paired_scores, _skill_summary = export_crpss_report(_scores,
+                climatology_folders[_run['id']], _skill_dir, _run['settings'], group=_group)
+            print(_run['id'], _group, ':', _skill_status)
+            if _skill_summary is not None:
+                display(_skill_summary)
+                if _group in globals().get('DISPLAY_EVENT_GROUPS', ['Vortex', 'Non-vortex']):
+                    display_saved_verification_image(_skill_dir/'crpss_summary.png', max_width=1100)
+                _paired_index, _ = export_event_crps_reports(_paired_scores, _skill_dir/'case_scores')
+            print('CRPSS outputs:', _skill_dir)
     """),
     cell("markdown", """
     ## 6 · Reliability diagrams and vortex strata
@@ -432,7 +462,12 @@ cells = [
     selected events, not winter-wide occurrence calibration. Section 7 supplies the
     independent winter schedule including non-events for broader assessment.
 
-    **Default: CORP reliability.** Following [Dimitriadis, Gneiting and Jordan (2021)](https://www.pnas.org/doi/10.1073/pnas.2016191118),
+    **Default: five fixed probability bins**, displayed separately for Vortex and Non-vortex.
+    The side-by-side comparisons in `event_group_comparison/` include the counts underlying
+    each point. Binning does not increase the number of independent events. All and Unknown
+    remain separate saved outputs. Change `DISPLAY_EVENT_GROUPS` to preview other groups.
+
+    **Optional CORP reliability.** Following [Dimitriadis, Gneiting and Jordan (2021)](https://www.pnas.org/doi/10.1073/pnas.2016191118),
     weighted isotonic regression/PAV pools adjacent forecast values automatically while
     constraining estimated crossing frequency to be nondecreasing. The x-axis retains
     original WN2 probabilities; the y-axis is the fitted conditional ERA5 frequency.
@@ -440,7 +475,9 @@ cells = [
     observed probability values and connect them as in the paper's discrete setting.
 
     CORP saves under each stratum's `corp/` subfolder. Fixed-bin diagrams remain alongside
-    it for comparison; choose **Fixed bins** below to display them. Original forecasts,
+    it for comparison; choose **CORP** below to display it. A repeated fitted frequency
+    can result from PAV pooling; it is not necessarily the raw frequency at each original
+    probability value. Original forecasts,
     original Brier scores, CRPS and rank histograms are unchanged. CORP's fitted values
     are an **in-sample diagnostic**, not validated replacement forecasts.
 
@@ -474,7 +511,7 @@ cells = [
     # @title 6 · Refresh reliability and group ranks from saved scalar values
     SNAPSHOT_THRESHOLD_1E5 = -2.0  # Legacy single-field fallback; VERIFY_FIELDS sets each current field's threshold.
     PROBABILITY_BINS = 5  # Fixed 20-percentage-point bins; use 10 for a finer, sparser diagram.
-    RELIABILITY_METHOD = 'CORP'  # @param ["CORP", "Fixed bins"]
+    RELIABILITY_METHOD = 'Fixed bins'  # @param ["Fixed bins", "CORP"]
     CORP_CONSISTENCY_BANDS = False  # Requires the independent/exchangeable-case assumption below.
     ASSUME_EXCHANGEABLE_CASES = False  # Keep False for the current clustered winter sample.
     SHOW_FORECAST_COUNTS = False  # Always saved separately; True also displays the count figure.
@@ -484,7 +521,9 @@ cells = [
         consistency_bands=CORP_CONSISTENCY_BANDS, assume_exchangeable=ASSUME_EXCHANGEABLE_CASES)
     from IPython.display import Image, display
     for _folder in reliability_folders:
-        if _folder.name == 'all' or (_folder.name == 'corp' and _folder.parent.name == 'all'):
+        _group_slug = _folder.parent.name if _folder.name == 'corp' else _folder.name
+        _display_slugs = [g.lower().replace('-', '_') for g in globals().get('DISPLAY_EVENT_GROUPS', ['Vortex', 'Non-vortex'])]
+        if _group_slug in _display_slugs:
             for _polygon in ('jpcz_polygon','coastal_wedge'):
                 for _lead in LEAD_HOURS:
                     _prefix = 'corp' if _folder.name == 'corp' else 'reliability'
@@ -499,6 +538,13 @@ cells = [
                     'miscalibration_mcb':'MCB','discrimination_dsc':'DSC','uncertainty_unc':'UNC'}))
             _counts = _folder / ('corp_forecast_counts.png' if _folder.name == 'corp' else 'forecast_probability_counts.png')
             if SHOW_FORECAST_COUNTS and _counts.is_file(): display_saved_verification_image(_counts)
+    print('Side-by-side category figures and bin counts:')
+    for _run in _report_runs:
+        _comparison = Path(_run['directory'])/'event_group_comparison'
+        print(_comparison)
+        for _polygon in ('jpcz_polygon', 'coastal_wedge'):
+            _image = _comparison/f'reliability_comparison_{_polygon}_lead01d.png'
+            if _image.is_file(): display_saved_verification_image(_image, max_width=1200)
     """),
     cell("markdown", """
     ## 7 · Scheduled winter reliability, including non-events

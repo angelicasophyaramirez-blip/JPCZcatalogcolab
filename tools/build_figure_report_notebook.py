@@ -5,6 +5,14 @@ from pathlib import Path
 import textwrap
 
 ROOT = Path(__file__).resolve().parents[1]
+atlas_source = (ROOT / 'src/jpcz_catalog/weathernext_atlas.py').read_text()
+label_names = {'vortex_classification', 'vortex_plot_label', 'vortex_label_metadata', 'refresh_vortex_labels'}
+label_helpers = '\n\n'.join(ast.get_source_segment(atlas_source, node) for node in ast.parse(atlas_source).body
+    if isinstance(node, ast.FunctionDef) and node.name in label_names)
+scheme = next(ast.literal_eval(node.value) for node in ast.parse(atlas_source).body
+    if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'VORTEX_LABEL_SCHEME' for t in node.targets))
+embedded = (ROOT / 'src/jpcz_catalog/figure_report.py').read_text()
+embedded += f'\nimport re\nimport numpy as np\nVORTEX_LABEL_SCHEME = {scheme!r}\n\n' + label_helpers + '\n'
 
 
 def cell(kind, source, name):
@@ -27,6 +35,11 @@ cells = [
     Each event contains one section per saved field and pressure level. Each section has:
     1. **ERA5: −12 h, peak, +12 h**, together on a landscape page.
     2. **WN2: 1-, 5-, 10-day leads**, together on the next page, for each saved member.
+
+    Observed **Vortex**, **Non-vortex**, and **Unknown** categories are read from the
+    current Notebook 35 saved screen, without running that screen. Category PDFs
+    are exported separately and the main document is ordered by category. Spatial
+    polygons are not event types; PV-source attribution remains a separate analysis.
 
     WN2's actual valid time and initialization remain visible. Its target is based on
     event onset in Notebook 36; it is not automatically the ERA5 peak. The report does
@@ -72,6 +85,8 @@ cells = [
     END_UTC = None  # Optional exclusive end date, e.g. '2027-01-01'
     EVENT_NUMBERS = None  # e.g. [276, 277]; None = all selected catalog events
     EVENT_LIMIT = None  # e.g. 2 for a quick layout check
+    EVENT_GROUPS = ['Vortex', 'Non-vortex', 'Unknown']  # Keep Unknown visible; narrow this list if desired.
+    ORDER_BY_EVENT_GROUP = True
     FIELDS = None  # Auto-add every discovered field/level; divergence only: [('divergence', 925)]
     MEMBERS = None  # All saved WN2 members; e.g. ['0'] selects exactly that saved member
     ERA5_BATCH_HOURS = 1  # Existing 35 batch: 1 = snapshot, 12 = averaged divergence
@@ -83,7 +98,7 @@ cells = [
     print('Report destination:', REPORT_DIR)
     ''', 'report-config'),
     cell('markdown', '## 3 · Load the embedded report helpers', 'report-helper-title'),
-    cell('code', (ROOT / 'src/jpcz_catalog/figure_report.py').read_text(), 'report-helpers'),
+    cell('code', embedded, 'report-helpers'),
     cell('markdown', '''
     ## 4 · Discover the saved figures and audit coverage
 
@@ -94,11 +109,12 @@ cells = [
     Orphan figure identities and unreadable metadata are saved for inspection.
     ''', 'report-inventory-title'),
     cell('code', '''
-    catalog = pd.read_csv(CATALOG_PATH)
+    catalog = load_report_catalog(CATALOG_PATH, ERA5_FIGURE_ROOT, refresh_labels=refresh_vortex_labels)
     assets, scan_issues = scan_saved_figures(ERA5_FIGURE_ROOT, WN2_FIGURE_ROOT, EXTRA_MANIFESTS)
     events, selected_figures = prepare_report_inventory(catalog, assets,
         start=START_UTC, end=END_UTC, fields=FIELDS, event_numbers=EVENT_NUMBERS,
-        members=MEMBERS, era5_hours=ERA5_BATCH_HOURS)
+        members=MEMBERS, era5_hours=ERA5_BATCH_HOURS,
+        event_groups=EVENT_GROUPS, order_by_group=ORDER_BY_EVENT_GROUP)
     if EVENT_LIMIT is not None:
         events = events.head(EVENT_LIMIT).copy()
         selected_figures = selected_figures.loc[selected_figures.event_key.isin(events.event_key)].copy()
@@ -109,6 +125,7 @@ cells = [
     print(f'{len(events)} catalog events selected; {len(selected_figures)} saved-figure records.')
     print('Missing files:', int((~selected_figures.file_exists).sum()))
     print('Metadata issues:', len(scan_issues))
+    display(events.groupby('event_group').size().rename('events').reset_index())
     display(events[['event_number', 'event_start', 'event_peak', 'event_end']])
     display(selected_figures.groupby(['source', 'field', 'level_hpa'], dropna=False).size().rename('figures').reset_index())
     if len(scan_issues):
@@ -129,11 +146,12 @@ cells = [
     cell('code', '''
     event_reports, coverage, report_summary = build_figure_report(events, selected_figures,
         REPORT_DIR, required_fields=FIELDS, events_per_volume=EVENTS_PER_VOLUME,
-        combine=COMBINE_ALL_EVENTS, combined_limit_mb=COMBINED_SIZE_LIMIT_MB)
-    display(event_reports[['event_number', 'event_peak', 'pages', 'status', 'missing_slots', 'pdf']])
+        combine=COMBINE_ALL_EVENTS, combined_limit_mb=COMBINED_SIZE_LIMIT_MB, split_by_group=True)
+    display(event_reports[['event_number', 'event_group', 'event_peak', 'pages', 'status', 'missing_slots', 'pdf']])
     display(coverage.loc[coverage.availability.eq('missing')])
     print('Open Google Drive > My Drive > JPCZcatalog_outputs > event_figure_reports > saved_map_comparison')
     print('Current combined PDF:', report_summary['combined_pdf'] or report_summary['combined_note'])
+    print('Category PDFs:', report_summary['category_pdfs'])
     print('The JSON summary above is authoritative if an older all_events.pdf is still in this folder.')
     ''', 'report-build'),
     cell('markdown', '## 6 · Preview or download the finished report (optional)', 'report-preview-title'),

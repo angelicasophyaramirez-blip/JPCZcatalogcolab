@@ -119,10 +119,13 @@ def vortex_classification(record):
 
 
 def vortex_plot_label(record):
-    """Use the positive association flag for the two labels shown on figures."""
-    if vortex_classification(record) == "Vortex":
+    """Display completed positive/negative screens, retaining unknown associations."""
+    classification = vortex_classification(record)
+    if classification == "Vortex":
         return "Vortex-associated"
-    return "Non-vortex-associated"
+    if classification == "Non-vortex":
+        return "Non-vortex-associated"
+    return "Unknown vortex association"
 
 
 def vortex_label_metadata(record):
@@ -494,7 +497,7 @@ def diagnostic_settings(ds, spec, domain):
                 "halo_cells": 2, "below_ground_mask": "not applied; source surface pressure/terrain unavailable",
                 "temporal_operation": "instantaneous forecast snapshot"}
     if spec.key == "ertel_pv":
-        stencil, method = pv_pressure_stencil(ds.level.values, spec.level)
+        stencil, method = pv_pressure_stencil(ds.level.values if ds is not None else WN2_PRESSURE_LEVELS, spec.level)
         settings.update(pressure_stencil_hpa=stencil, vertical_derivative=method,
                         pressure_derivative_units="Pa", theta_reference_hpa=1000,
                         theta_kappa=KAPPA, earth_omega_s1=EARTH_OMEGA_S1,
@@ -558,15 +561,18 @@ def derive_field(snap, spec, domain):
                   + np.gradient(v * cosphi, phi, axis=-2, edge_order=2)) / (EARTH_RADIUS_M * cosphi) * 1e5
         dims = snap.u_component_of_wind.dims
     elif spec.key == "ertel_pv":
-        if "sample" in snap.dims:
-            raise ValueError("Select one member for Ertel PV.")
         pressure = snap.level.values.astype(float) * 100.0
         if len(pressure) != 3 or np.any(np.diff(pressure) <= 0):
             raise ValueError("PV needs three distinct, increasing pressure levels.")
-        theta = np.asarray(snap.temperature.values, dtype=float) * (100000.0 / pressure[:, None, None]) ** KAPPA
-        theta_p = np.gradient(theta, pressure, axis=0, edge_order=2)
-        u_p = np.gradient(u, pressure, axis=0, edge_order=2)
-        v_p = np.gradient(v, pressure, axis=0, edge_order=2)
+        vertical_axis = snap.temperature.get_axis_num('level')
+        if snap.temperature.dims != snap.u_component_of_wind.dims or snap.temperature.dims != snap.v_component_of_wind.dims:
+            raise ValueError('PV temperature and wind dimensions must match.')
+        pressure_shape = [1] * snap.temperature.ndim
+        pressure_shape[vertical_axis] = len(pressure)
+        theta = np.asarray(snap.temperature.values, dtype=float) * (100000.0 / pressure.reshape(pressure_shape)) ** KAPPA
+        theta_p = np.gradient(theta, pressure, axis=vertical_axis, edge_order=2)
+        u_p = np.gradient(u, pressure, axis=vertical_axis, edge_order=2)
+        v_p = np.gradient(v, pressure, axis=vertical_axis, edge_order=2)
         theta_x = np.gradient(theta, lam, axis=-1, edge_order=2) / (EARTH_RADIUS_M * cosphi)
         theta_y = np.gradient(theta, phi, axis=-2, edge_order=2) / EARTH_RADIUS_M
         zeta = (np.gradient(v, lam, axis=-1, edge_order=2)
@@ -574,8 +580,8 @@ def derive_field(snap, spec, domain):
         coriolis = 2 * EARTH_OMEGA_S1 * np.sin(phi)[:, None]
         pv = -STANDARD_GRAVITY * (u_p * theta_y - v_p * theta_x + (zeta + coriolis) * theta_p)
         index = list(snap.level.values).index(spec.level)
-        values = pv[index] * 1e6
-        dims = ("lat", "lon")
+        values = np.take(pv, index, axis=vertical_axis) * 1e6
+        dims = tuple(dim for dim in snap.temperature.dims if dim != 'level')
     else:
         raise ValueError(f"Unknown derived diagnostic {spec.key}.")
     result = xr.Dataset({"value": (dims, values)}, coords={dim: snap[dim] for dim in dims})
@@ -972,6 +978,8 @@ class WeatherNextBrowser:
         self._updating = False
         self.search = widgets.Text(description="Find event:", placeholder="Event number, date, or review text", layout=widgets.Layout(width="650px"))
         self.event = widgets.Dropdown(description="Event:", layout=widgets.Layout(width="100%"))
+        self.event_group = widgets.Dropdown(description='Category:', options=['All', 'Vortex', 'Non-vortex', 'Unknown'], value='All',
+                                            layout=widgets.Layout(width='300px'))
         self.previous = widgets.Button(description="← Previous event", layout=widgets.Layout(width="190px"))
         self.next = widgets.Button(description="Next event →", layout=widgets.Layout(width="190px"))
         self.inspect = widgets.Button(description="Check data & members", button_style="info", layout=widgets.Layout(width="250px"))
@@ -1006,6 +1014,7 @@ class WeatherNextBrowser:
         self.log_output = widgets.Output()
         self.reference_output = widgets.Output()
         self.search.observe(self._filter, names="value")
+        self.event_group.observe(self._filter, names="value")
         self.event.observe(self._event_changed, names="value")
         self.member.observe(self._changed, names="value")
         self.previous.on_click(lambda _: self._move(-1))
@@ -1021,7 +1030,7 @@ class WeatherNextBrowser:
             widgets.HTML("<h3>WeatherNext 2 · JPCZ event browser</h3><p>One member · two variables · leads 1, 5, 10 days. "
                          "Controls do not download forecast fields until <b>Load six plots</b>. "
                          "Scale bounds stay fixed across leads/events until you change them.</p>"),
-            widgets.HBox([self.refresh_catalog, self.refresh_labels]), self.search, self.event,
+            widgets.HBox([self.refresh_catalog, self.refresh_labels, self.event_group]), self.search, self.event,
             widgets.HBox([self.previous, self.next, self.references]), self.details,
             widgets.HBox([self.inspect, self.member, self.defaults]), *rows, self.field_help,
             widgets.HBox([self.load, self.export]), self.state, self.log_output, self.plot_output, self.reference_output,
@@ -1036,6 +1045,10 @@ class WeatherNextBrowser:
     def _filter(self, change=None):
         query = self.search.value.strip().lower()
         frame = self.catalog
+        if self.event_group.value != 'All':
+            groups = frame.apply(lambda row: vortex_classification(row), axis=1)
+            groups = groups.where(groups.isin(['Vortex', 'Non-vortex']), 'Unknown')
+            frame = frame.loc[groups.eq(self.event_group.value)]
         if query:
             text = frame.fillna("").astype(str).agg(" ".join, axis=1).str.lower()
             frame = frame.loc[text.str.contains(query, regex=False)]
@@ -1334,7 +1347,7 @@ def find_completed_forecast_export(output_dir, row, member, specs, domains, *, o
     return None
 
 
-def export_catalog_single_member(browser, limit=None, *, fields=None, job_runner=None):
+def export_catalog_single_member(browser, limit=None, *, fields=None, job_runner=None, event_group='All'):
     """Optional explicit batch, using the last successful pilot's member/settings."""
     if browser.loaded is None:
         raise RuntimeError("First load and inspect one complete six-panel event in the browser.")
@@ -1361,10 +1374,19 @@ def export_catalog_single_member(browser, limit=None, *, fields=None, job_runner
                 raise ValueError('Signed-field scales must straddle zero.')
             specs.append(replace(base,level=level,limits=(low,high),palette=item.get('palette',base.palette)))
         domains=[tuple(item.get('domain',DOMAINS['Notebook 35 region (125–145°E, 33–47°N)'])) for item in fields]
-    frame = browser.catalog if limit is None else browser.catalog.iloc[:limit]
+    if event_group not in ('All', 'Vortex', 'Non-vortex', 'Unknown'):
+        raise ValueError('Choose All, Vortex, Non-vortex, or Unknown for the observed category.')
+    frame = browser.catalog
+    if event_group != 'All':
+        groups = frame.apply(lambda row: vortex_classification(row), axis=1)
+        frame = frame.loc[groups.where(groups.isin(['Vortex', 'Non-vortex']), 'Unknown').eq(event_group)]
+    if limit is not None:
+        frame = frame.iloc[:limit]
     browser.output_dir.mkdir(parents=True, exist_ok=True)
     settings=dict(member=str(member),fields=[dict(field=s.key,level=s.level,limits=s.limits,palette=s.palette,domain=d)
                   for s,d in zip(specs,domains)])
+    if event_group != 'All':
+        settings['observed_event_group'] = event_group
     settings_key=hashlib.sha256(json.dumps(settings,sort_keys=True).encode()).hexdigest()[:16]
     progress_path = browser.output_dir / f"batch_{settings_key}" / 'batch_progress.csv'
     progress_path.parent.mkdir(parents=True,exist_ok=True)

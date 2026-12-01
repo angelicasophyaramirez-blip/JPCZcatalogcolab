@@ -18,6 +18,7 @@ from .weathernext_atlas import (
     derive_field, forecast_requests, iso_utc, select_forecast, utc_naive, vortex_classification,
     compact_source_load, convert_field,
     forecast_input_group,
+    DERIVED_FIELDS, WN2_PRESSURE_LEVELS, pv_pressure_stencil,
 )
 
 ERA5_STORE = "gs://gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3"
@@ -67,11 +68,14 @@ def era5_polygon_values(valid_time, era5, *, allow_era5t=False, spec=None):
                              f'ERA5T through {preliminary}. No nearest time is substituted.')
         product = 'ERA5T'
     winds = era5[list(spec.variables)].sel(time=target)
+    stencil = pv_pressure_stencil(WN2_PRESSURE_LEVELS, spec.level)[0] if spec.key == 'ertel_pv' else None
     if spec.level is not None:
-        winds = winds.sel(level=spec.level)
+        # Match the WN2 three-pressure stencil exactly, rather than using ERA5's
+        # more closely spaced native levels for a different vertical derivative.
+        winds = winds.sel(level=stencil if stencil else spec.level)
     winds = winds.rename({"latitude": "lat", "longitude": "lon"})
     west, east, south, north = (diagnostic_domain(winds, VERIFICATION_DOMAIN)
-                                if spec.key == 'divergence' else VERIFICATION_DOMAIN)
+                                if spec.key in DERIVED_FIELDS else VERIFICATION_DOMAIN)
     latitude = slice(south, north) if winds.lat[0] < winds.lat[-1] else slice(north, south)
     longitude = slice(west, east) if winds.lon[0] < winds.lon[-1] else slice(east, west)
     winds = winds.sel(lat=latitude, lon=longitude)
@@ -81,8 +85,10 @@ def era5_polygon_values(valid_time, era5, *, allow_era5t=False, spec=None):
         raise ValueError("ERA5 grid does not cover the verification domain and its derivative halo.")
     # Decode one wind variable at a time, only after selecting the region.
     winds = compact_source_load(winds)
-    winds = winds.transpose("lat", "lon").sortby("lat").sortby("lon")
-    field = (derive_field(winds, spec, VERIFICATION_DOMAIN) if spec.key == 'divergence'
+    winds = winds.transpose(*(('level',) if stencil else ()), "lat", "lon").sortby("lat").sortby("lon")
+    if stencil:
+        winds = winds.sortby('level')
+    field = (derive_field(winds, spec, VERIFICATION_DOMAIN) if spec.key in DERIVED_FIELDS
              else convert_field(winds, spec)).value
     means, counts = polygon_divergence(field)
     return {"valid_time": iso_utc(target), "source_store": ERA5_STORE, "polygon_cells": counts,
@@ -98,10 +104,11 @@ def forecast_polygon_values(archive, request, progress=print, *, spec=None, grou
     labels = [str(value) for value in ds.sample.values.tolist()]
     if len(labels) != ENSEMBLE_SIZE or len(set(labels)) != ENSEMBLE_SIZE:
         raise ValueError(f"Expected {ENSEMBLE_SIZE} distinct WN2 member labels, found {len(set(labels))}.")
-    snap = select_forecast(
-        ds, request["init_time"], request["lead_hours"], None, spec.variables,
-        spec.level, diagnostic_domain(ds, VERIFICATION_DOMAIN) if spec.key == 'divergence' else VERIFICATION_DOMAIN,
-    )
+    stencil = pv_pressure_stencil(WN2_PRESSURE_LEVELS, spec.level)[0] if spec.key == 'ertel_pv' else None
+    # A schema-only selection validates the exact time/level/domain without decoding members.
+    select_forecast(ds, request["init_time"], request["lead_hours"], None, spec.variables,
+        spec.level, diagnostic_domain(ds, VERIFICATION_DOMAIN) if spec.key in DERIVED_FIELDS else VERIFICATION_DOMAIN,
+        level_stencil=stencil)
     # Source groups are at most four members; never decode all 64 together.
     if not (0<=member_start<member_stop<=ENSEMBLE_SIZE and member_start%4==0 and member_stop%4==0):
         raise ValueError('Member ranges must cover complete native four-member groups.')
@@ -118,8 +125,8 @@ def forecast_polygon_values(archive, request, progress=print, *, spec=None, grou
         path = Path(group_cache)/f'group_{start:02d}_{end:02d}.json' if group_cache else None
         def calculate_group():
             block = forecast_input_group(archive,store,ds,request,spec,
-                diagnostic_domain(ds,VERIFICATION_DOMAIN),start,end)
-            field = (derive_field(block, spec, VERIFICATION_DOMAIN) if spec.key == 'divergence'
+                diagnostic_domain(ds,VERIFICATION_DOMAIN),start,end,level_stencil=stencil)
+            field = (derive_field(block, spec, VERIFICATION_DOMAIN) if spec.key in DERIVED_FIELDS
                      else convert_field(block, spec)).value
             means, counts = polygon_divergence(field)
             return dict(values={region:np.asarray(value).tolist() for region,value in means.items()},

@@ -42,6 +42,11 @@ Planned order:
 36. `36_weathernext2_jpcz_forecast_atlas.ipynb` — single-member WeatherNext 2 event browser; 500-hPa height and 925-hPa winds at 1-, 5-, and 10-day leads
 39. `39_saved_event_figure_report.ipynb` — Drive-only event PDF assembler: ERA5 -12/peak/+12, then matching saved WN2 maps, grouped by field and pressure level; resumable, with missing-figure audit and future field manifests. See [the run guide](../docs/saved-event-figure-report.md).
 
+Notebooks 35–37 and 39 now use observed Vortex / Non-vortex / Unknown categories
+independently of the offshore/coastal averaging regions. See the
+[event-group verification update](../docs/event-group-verification.md) for saved-only
+replotting, five-bin displays, optional ensemble PV verification and category PDFs.
+
 Design rule:
 
 - notebooks should orchestrate the workflow
