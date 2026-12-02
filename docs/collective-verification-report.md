@@ -63,5 +63,9 @@ the figures in the download ZIP. The collection includes only the current
 generated-output manifest, avoiding stale unselected assessment pages. To omit
 the case appendix for a quick refresh, set `INCLUDE_EVENT_CDF_PAGES = False`.
 
+Section 9 uses Colab download buttons rather than localhost file links. Section
+9a can download the already-generated full PDF, summary PDF or ZIP independently
+after mounting Drive, without rebuilding figures or rerunning the assessment.
+
 Methods: [Ebert (2007)](https://www.ecmwf.int/sites/default/files/elibrary/2007/15489-verification-probability-forecasts.pdf),
 [ECMWF CRPSS guidance](https://www.ecmwf.int/en/newsletter/153/meteorology/25-years-ensemble-forecasting-ecmwf).

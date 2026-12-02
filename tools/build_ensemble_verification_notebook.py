@@ -807,6 +807,8 @@ cells = [
     is the Catalog result folder. Individual event-score pages are excluded by
     default to avoid duplicating the older per-event score-line plots. The new CRPS
     CDF illustrations are included by default; their own index identifies each page.
+    Use the download buttons below the output. Section **9a** downloads an existing
+    report directly after a reconnect without rebuilding the collection.
     '''),
     cell('code', '# @title 9 · Collective assessment and saved results download\n'
          + "import importlib.util, subprocess, sys\n"
@@ -814,7 +816,8 @@ cells = [
          + "    subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'pypdf>=5,<7'], check=True)\n"
          + (PACKAGE/'verification_assessment.py').read_text() + '\n'
          + (PACKAGE/'verification_collection.py').read_text() + '\n' + textwrap.dedent('''
-    from IPython.display import display, FileLink
+    from IPython.display import display
+    import ipywidgets as widgets
     SAVED_RESULTS = Path('/content/drive/MyDrive/JPCZcatalog_outputs/weathernext2_ensemble_verification/catalog')
     COLLECTION_DIR = SAVED_RESULTS.parent/'review_downloads'
     INCLUDE_EVENT_SCORE_PAGES = False
@@ -840,11 +843,43 @@ cells = [
     for key in ('pdf', 'zip', 'index'):
         if collection[key] is not None:
             print(key.upper()+':', collection[key])
-            display(FileLink(str(collection[key])))
+    download_output = widgets.Output()
+    def download_saved_report(path):
+        from google.colab import files
+        with download_output:
+            print('Downloading existing file:', Path(path).name)
+            files.download(str(path))
+    download_buttons = []
+    for label, path in [('Download full PDF', collection['pdf']),
+                        ('Download summary PDF', COLLECTION_DIR/'assessment/collective_summary.pdf'),
+                        ('Download all files (ZIP)', collection['zip'])]:
+        if path is not None and Path(path).is_file():
+            button = widgets.Button(description=label, layout=widgets.Layout(width='220px'))
+            button.on_click(lambda _, saved_path=path: download_saved_report(saved_path))
+            download_buttons.append(button)
+    display(widgets.VBox(download_buttons), download_output)
+    print('Use a download button above, or download the file from the Colab Files sidebar.')
     if DOWNLOAD_ZIP:
         from google.colab import files
         files.download(str(collection['zip']))
     ''')),
+    cell('code', '''
+    # @title 9a · Download an existing report only (no rebuilding)
+    from pathlib import Path
+    from google.colab import drive, files
+    REPORT = 'Full PDF' # @param ['Full PDF', 'Summary PDF', 'All files ZIP']
+    report_folder = Path('/content/drive/MyDrive/JPCZcatalog_outputs/weathernext2_ensemble_verification/review_downloads')
+    if not Path('/content/drive/MyDrive').is_dir():
+        drive.mount('/content/drive')
+    report_names = {'Full PDF': 'notebook37_saved_figures.pdf',
+                    'Summary PDF': 'assessment/collective_summary.pdf',
+                    'All files ZIP': 'notebook37_saved_figures_and_tables.zip'}
+    report = report_folder/report_names[REPORT]
+    if not report.is_file():
+        raise FileNotFoundError(f'Saved report not found: {report}. Run section 9 once to generate it.')
+    print(f'Downloading existing {report.name} ({report.stat().st_size/1e6:.1f} MB). No recalculation.')
+    files.download(str(report))
+    '''),
 ]
 
 for i, item in enumerate(cells):
