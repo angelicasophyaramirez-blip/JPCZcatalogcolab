@@ -51,6 +51,11 @@ Notebook 37 section 8 optionally adds the **Combined union** as a third spatial
 view, with overlap counted once and a separate cache/report/reference profile.
 See [the combined-area trial guide](../docs/combined-union-verification.md).
 
+Notebook 37 section 9 also builds a collective assessment and exact per-event
+CRPS CDF illustrations from saved values. The collected PDF starts with the
+overview and integrated diagnostic pages; see the
+[collective-report guide](../docs/collective-verification-report.md).
+
 Design rule:
 
 - notebooks should orchestrate the workflow

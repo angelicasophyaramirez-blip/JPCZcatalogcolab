@@ -4,7 +4,7 @@ from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 
 
-def collect_saved_verification(result_root, destination, *, include_event_pages=False):
+def collect_saved_verification(result_root, destination, *, include_event_pages=False, assessment=None):
     """Merge saved figure PDFs and zip their PNGs/tables, with a file/page index."""
     from pypdf import PdfReader, PdfWriter
     root, destination = Path(result_root).resolve(), Path(destination).resolve()
@@ -27,18 +27,25 @@ def collect_saved_verification(result_root, destination, *, include_event_pages=
     if not sources:
         raise ValueError('No saved figures or supporting tables found in this result folder.')
     destination.mkdir(parents=True, exist_ok=True)
+    entries = [(path, str(path.relative_to(root)), True) for path in sources]
+    if assessment is not None:
+        generated_root = Path(assessment['summary_pdf']).parent
+        front = [Path(assessment[key]) for key in ('summary_pdf', 'case_pdf') if assessment.get(key) is not None]
+        generated = [Path(path) for path in sorted(assessment.get('generated_files', generated_root.rglob('*'))) if Path(path).is_file()
+                     and Path(path).suffix.lower() in extensions and not Path(path).name.startswith('.')]
+        entries = [(path, 'assessment/'+str(path.relative_to(generated_root)), path in front)
+                   for path in [*front, *[path for path in generated if path not in front]]] + entries
     writer = PdfWriter()
     rows, page_count = [], 0
-    for path in sources:
-        relative = str(path.relative_to(root))
+    for path, relative, merge_pdf in entries:
         row = dict(file=relative, bytes=path.stat().st_size, first_page='', pages='', status='saved')
-        if path.suffix.lower() == '.pdf':
+        if path.suffix.lower() == '.pdf' and merge_pdf:
             try:
                 reader = PdfReader(path)
                 count = len(reader.pages)
                 if not count:
                     raise ValueError('PDF has no pages')
-                writer.append(reader, outline_item=relative, import_outline=False)
+                writer.append(reader, outline_item=relative, import_outline=relative.startswith('assessment/'))
                 row.update(first_page=page_count+1, pages=count, status='included_in_pdf')
                 page_count += count
             except Exception as error:
@@ -62,8 +69,8 @@ def collect_saved_verification(result_root, destination, *, include_event_pages=
     archive = destination/'notebook37_saved_figures_and_tables.zip'
     temporary = archive.with_suffix('.tmp.zip')
     with ZipFile(temporary, 'w', compression=ZIP_DEFLATED, compresslevel=1) as bundle:
-        for path in sources:
-            bundle.write(path, 'saved_outputs/'+str(path.relative_to(root)))
+        for path, relative, _ in entries:
+            bundle.write(path, relative if relative.startswith('assessment/') else 'saved_outputs/'+relative)
         bundle.write(index, index.name)
         if page_count:
             bundle.write(pdf, pdf.name)
@@ -71,4 +78,5 @@ def collect_saved_verification(result_root, destination, *, include_event_pages=
     return dict(pdf=pdf if page_count else None, zip=archive, index=index,
                 saved_files=len(rows), pdf_pages=page_count,
                 pdf_errors=sum(row['status'].startswith('pdf_error:') for row in rows),
-                weather_retrieved=False, scores_recalculated=False)
+                weather_retrieved=False, scores_recalculated=False,
+                saved_value_diagnostics_computed=assessment is not None)

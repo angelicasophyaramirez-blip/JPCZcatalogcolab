@@ -81,8 +81,9 @@ cells = [
     Both union build switches and winter retrieval default to **False**. Missing
     weather inputs are retrieved only after explicitly enabling the relevant build
     switch. The selected event count comes from your catalog, not a fixed limit.
-    **Section 9** collects the saved summary figures into one PDF and a ZIP of
-    figures/tables. It works after mounting Drive, without the calculation cells.
+    **Section 9** puts a collective assessment first in the PDF, followed by per-event
+    CRPS CDF diagrams and the saved figures. It also exports a ZIP of figures/tables.
+    It works after mounting Drive, without weather retrieval or the calculation cells.
 
     PV-source attribution (upper, interior, surface) remains in the separate piecewise-PV
     analysis described in the proposal. A vortex flag does not assign an upper-level
@@ -781,35 +782,61 @@ cells = [
                         display_saved_verification_image(_skill_dir/'crpss_summary.png', max_width=1250)
     '''),
     cell('markdown', '''
-    ## 9 · Collect all saved summary figures and tables
+    ## 9 · Collective assessment, event CRPS CDFs and saved-figure collection
 
-    No screenshots needed. This reads saved original and combined-union exports,
-    including fixed-bin/CORP reliability, rank histograms, CRPS and available CRPSS.
-    It makes one **bookmarked PDF**, plus a **ZIP of saved PNG/PDF/CSV/Excel/settings**
-    and a file/page index. Nothing is retrieved from ERA5/WN2 or recalculated.
+    The **first page** combines vortex/non-vortex results across regions and leads.
+    Detail pages put ranks, fixed-bin reliability, empirical ROC/AUC, Brier score,
+    CRPS and available CRPSS together. Counts and leave-one-winter-out sensitivity
+    ranges are shown; the ranges are **not confidence intervals** or significance tests.
+    AUC is unavailable when only one outcome class is present. Reliability and ROC
+    describe the saved divergence-threshold crossings among selected JPCZ cases.
+
+    Then each event/region gets a page with three lead times: the **64-member
+    empirical CDF**, **ERA5 step CDF**, and the **squared CDF-gap integral** equal to
+    CRPS. Ordinary CDF-gap area is not labelled CRPS. Saved reference case scores
+    are shown where available. Unchanged event pages are reused on later runs.
+
+    This uses saved scalar CSVs only. It derives summary statistics/CDF illustrations,
+    and collects existing original/union plots, including any saved CORP views.
+    It makes one **bookmarked PDF**, plus a **ZIP of PNG/PDF/CSV/Excel/settings**
+    and page indexes. **No ERA5/WN2 data are retrieved or weather fields recalculated.**
     If 8b has not finished, its missing figures are simply absent; rerun this cell
     after 8b finishes to update the collection. The index records unreadable PDFs.
 
     After a disconnect, this cell needs only Drive to be mounted. The default source
     is the Catalog result folder. Individual event-score pages are excluded by
-    default for a compact summary; enable them below to collect those too.
+    default to avoid duplicating the older per-event score-line plots. The new CRPS
+    CDF illustrations are included by default; their own index identifies each page.
     '''),
-    cell('code', '# @title 9 · Saved figures: one PDF and one download bundle\n'
+    cell('code', '# @title 9 · Collective assessment and saved results download\n'
+         + "import importlib.util, subprocess, sys\n"
+         + "if importlib.util.find_spec('pypdf') is None:\n"
+         + "    subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'pypdf>=5,<7'], check=True)\n"
+         + (PACKAGE/'verification_assessment.py').read_text() + '\n'
          + (PACKAGE/'verification_collection.py').read_text() + '\n' + textwrap.dedent('''
     from IPython.display import display, FileLink
     SAVED_RESULTS = Path('/content/drive/MyDrive/JPCZcatalog_outputs/weathernext2_ensemble_verification/catalog')
     COLLECTION_DIR = SAVED_RESULTS.parent/'review_downloads'
     INCLUDE_EVENT_SCORE_PAGES = False
+    BUILD_COLLECTIVE_ASSESSMENT = True
+    INCLUDE_EVENT_CDF_PAGES = True  # 1 page per event and region; 3 leads per page.
     DOWNLOAD_ZIP = True  # Download the collection; False keeps the files in Drive only.
     if not SAVED_RESULTS.is_dir():
         from google.colab import drive
         drive.mount('/content/drive')
+    assessment = None
+    if BUILD_COLLECTIVE_ASSESSMENT:
+        assessment = export_saved_assessment(SAVED_RESULTS, COLLECTION_DIR/'assessment',
+            include_case_cdfs=INCLUDE_EVENT_CDF_PAGES)
+        print('Collective summary pages:', assessment['metadata']['summary_pages'],
+              '| case CDF pages:', assessment['metadata']['case_cdf_pages'])
+        print('Summary first page:', assessment['summary_pdf'])
     collection = collect_saved_verification(SAVED_RESULTS, COLLECTION_DIR,
-        include_event_pages=INCLUDE_EVENT_SCORE_PAGES)
+        include_event_pages=INCLUDE_EVENT_SCORE_PAGES, assessment=assessment)
     print('Saved files:', collection['saved_files'], '| combined PDF pages:', collection['pdf_pages'],
           '| unreadable PDFs:', collection['pdf_errors'])
     print('Drive folder:', COLLECTION_DIR)
-    print('No weather retrieval or score recalculation.')
+    print('No weather retrieval. New diagnostics and CDF illustrations use saved scalar values only.')
     for key in ('pdf', 'zip', 'index'):
         if collection[key] is not None:
             print(key.upper()+':', collection[key])

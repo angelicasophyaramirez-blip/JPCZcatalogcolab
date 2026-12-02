@@ -33,11 +33,15 @@ events/reference dates only when the corresponding build switch is enabled.
 ## Collect the saved results
 
 Section 9 needs only mounted Drive and reads the Catalog result folder directly.
+It now puts the collective assessment first, followed by per-event CRPS CDF
+illustrations and then the original saved plots. See the
+[collective-report guide](collective-verification-report.md) for the methods and page order.
 It creates `review_downloads/notebook37_saved_figures.pdf` with bookmarks, plus
 `notebook37_saved_figures_and_tables.zip` containing the saved original and union
 summary PNGs/PDFs, supporting CSV/Excel/settings and a file/page index. All saved
 reliability methods and categories are included, including figures not displayed
-in the notebook. No weather fields or scores are recalculated. Individual
+in the notebook. New diagnostics and CDF illustrations use saved scalar values;
+no weather fields are retrieved or recalculated. Individual
 `case_scores/` exports are optional to keep the default summary collection compact.
 Unreadable PDFs are recorded in the index and retained in the ZIP. Repeating the
 cell refreshes the collection from the current files; it leaves the source exports
