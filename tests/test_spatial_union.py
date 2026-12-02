@@ -218,9 +218,10 @@ def test_embedded_union_preview_cells_need_no_weather_or_original_batch(tmp_path
         base_result_directory=tmp_path/'catalog', VERIFY_FIELDS=[dict(field='divergence',level=925,threshold=-2)],
         ALLOW_ERA5T=False, display=lambda *args: None)
     code = next(cell.source for cell in notebook.cells if cell.cell_type == 'code' and cell.source.startswith('# @title 8a'))
-    assert 'BUILD_COMBINED_UNION = True' in code and 'COMBINED_EVENT_LIMIT = 2' in code
+    assert 'BUILD_COMBINED_UNION = True' in code and 'COMBINED_EVENT_LIMIT = None' in code
     exec(compile(code.replace('BUILD_COMBINED_UNION = True', 'BUILD_COMBINED_UNION = False'), 'union_preview', 'exec'), namespace)
     assert namespace['union_field_runs'] == []
     reference_code = next(cell.source for cell in notebook.cells if cell.cell_type == 'code' and cell.source.startswith('# @title 8b'))
+    assert 'RUN_COMBINED_CRPSS = False' in reference_code
     exec(compile(reference_code, 'union_reference_preview', 'exec'), namespace)
     assert not (tmp_path / 'catalog').exists()

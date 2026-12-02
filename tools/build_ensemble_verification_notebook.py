@@ -70,7 +70,15 @@ cells = [
     cannot produce a valid union-area mean without returning to gridded fields.
     **Section 8** adds an optional true **Combined union** alongside both original
     regions. Its new checkpoints and reports live in `with_combined_union/`; the
-    existing two-region files are retained. Start with the two-event trial there.
+    existing two-region files are retained.
+
+    **For the current saved analysis, use Runtime → Run all.** Leave the defaults:
+    sections 4–6 read the original saved results; section 8a resumes the combined-area
+    calculation for **all selected events**, using all 64 members at every lead.
+    The selected count comes from your Drive catalog (39 in the last run), not a
+    fixed event limit. Previously completed union checkpoints are reused.
+    Optional winter retrieval and new climatology downloads remain off. Section 8b
+    is skipped until you explicitly enable matching-union CRPSS.
 
     PV-source attribution (upper, interior, surface) remains in the separate piecewise-PV
     analysis described in the proposal. A vortex flag does not assign an upper-level
@@ -635,9 +643,9 @@ cells = [
     displacement within the union. A smaller CRPS is not automatically a better
     coastal forecast; compare it alongside both original regions.
 
-    **First trial:** the build flag is enabled and the event limit is **2** below.
-    After checking those results, set the limit to `None` and rerun to
-    process the remaining selected events. Completed union checkpoints are reused.
+    **Full batch:** the build flag is enabled and the event limit is **None** below.
+    This processes all selected events and reuses completed union checkpoints,
+    including the two-event trial. Set the limit to `2` for a small trial instead.
     Set the build flag back to False to replot saved union tables only.
 
     The original two-region scalar means cannot reconstruct the union. This stage
@@ -654,8 +662,8 @@ cells = [
     cell('code', '''
     # @title 8a · Preview, calculate, or reopen the combined-area comparison
     import matplotlib.pyplot as plt
-    BUILD_COMBINED_UNION = True  # Two-event trial of this NEW area; False: preview/replot its saved tables only.
-    COMBINED_EVENT_LIMIT = 2  # First trial: 2. Then None for all selected events; checkpoints resume.
+    BUILD_COMBINED_UNION = True  # Resume this NEW area's batch; False: preview/replot its saved tables only.
+    COMBINED_EVENT_LIMIT = None  # All selected events; completed checkpoints resume. Use 2 for a small trial.
     COMBINED_PROBABILITY_BINS = 5
     if any(name not in globals() for name in ('selected', 'archive', 'VERIFY_FIELDS', 'base_result_directory')):
         raise RuntimeError('Run sections 1–3 of this updated notebook first. The original batch need not be rerun.')
@@ -681,14 +689,17 @@ cells = [
             if _image.is_file(): display_saved_verification_image(_image, max_width=1100)
         print('Original two-region reports remain at:', base_result_directory)
     if not union_field_runs:
-        print('Preview only. Set BUILD_COMBINED_UNION=True above to calculate the two-event trial.')
+        print('Preview only. Set BUILD_COMBINED_UNION=True above to calculate the combined-area batch.')
     '''),
     cell('markdown', '''
     ### 8b · Matching union climatology and CRPSS (optional, after 8a)
 
     Old reference polygon means cannot supply a union reference. This cell keeps
     the same frozen reference dates but uses a **new three-region reference folder**.
-    Preview mode reads saved targets and reports pending counts. Enable the build
+    This optional section is skipped during Run all by default. Set
+    `RUN_COMBINED_CRPSS = True` to preview saved reference readiness and report skill.
+    A missing union reference is expected until it is built; it does not mean the
+    original reference was lost. Preview mode reads saved targets and reports pending counts. Enable the build
     flag only when ready to calculate its missing ERA5 targets. No WN2 fields are
     retrieved here. After the reference is complete, CRPSS is reported for all three
     regions and each observed category, using a ratio of mean paired case scores.
@@ -697,12 +708,17 @@ cells = [
     '''),
     cell('code', '''
     # @title 8b · Preview/resume the union reference and report matched CRPSS
+    RUN_COMBINED_CRPSS = False  # Leave off for the current combined-area batch.
     BUILD_COMBINED_REFERENCE = False
     COMBINED_REFERENCE_CASES_PER_RUN = 25  # None: all remaining reference targets
     UNION_CLIMATOLOGY_KIND = globals().get('CLIMATOLOGY_KIND', 'Historical JPCZ cases')
     UNION_REFERENCE_START_UTC = globals().get('REFERENCE_START_UTC', '2000-01-01')
     UNION_REFERENCE_END_UTC = globals().get('REFERENCE_END_UTC', '2022-01-01')
-    if not globals().get('union_field_runs'):
+    if not RUN_COMBINED_CRPSS:
+        print('Optional union CRPSS skipped. The combined-area results are in 8a. '
+              'Your original climatology and CRPSS remain in sections 5c–5d. '
+              'Enable RUN_COMBINED_CRPSS only when ready for the separate union reference.')
+    elif not globals().get('union_field_runs'):
         print('First calculate or reopen the union trial in 8a. No reference data were read.')
     else:
         _union_schedule = climatology_schedule(CATALOG_PATH, kind=UNION_CLIMATOLOGY_KIND,

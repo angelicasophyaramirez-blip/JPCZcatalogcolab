@@ -14,18 +14,22 @@ Vortex / Non-vortex / Unknown classification. One event still contributes one
 case per region and lead. With all 39 previous cases complete, the rank table
 would have 351 rows (39 x 3 regions x 3 leads), still 39 independent events.
 
-## Run the trial
+## Run the combined-area batch
 
-1. Open the updated Notebook 37 and run setup sections 1-3. Section 8 does not
-   require repeating the old two-region weather batch or optional winter schedule.
-2. In 8a, the defaults are `BUILD_COMBINED_UNION = True` and `COMBINED_EVENT_LIMIT = 2`.
-   Run it to inspect the footprint and calculate a two-event trial. The base
+1. Open the updated Notebook 37 and use **Runtime → Run all** with the defaults.
+   Sections 4-6 read the saved original analysis, section 7 leaves winter retrieval
+   off, section 8a resumes the combined-area batch, and optional 8b is skipped.
+   Alternatively, run setup sections 1-3 and then 8a directly.
+2. In 8a, the defaults are `BUILD_COMBINED_UNION = True` and `COMBINED_EVENT_LIMIT = None`.
+   This processes every selected event; the count comes from the current Drive
+   catalog rather than being hard-coded. Use `2` for a small trial instead. The base
    `LOAD_SAVED_RESULTS_ONLY` switch can stay True for the original analysis; the
    separate union build flag explicitly controls this new calculation.
 3. Review the new three-region rank/CRPS comparisons, union reliability diagrams,
    category counts, coverage/status tables and original-versus-union values.
-4. Set `COMBINED_EVENT_LIMIT = None` and rerun 8a for the remaining selected events.
-   Completed union checkpoints and shared WN2 input caches are reused.
+4. Rerun 8a after a disconnect to resume remaining selected events.
+   Completed union checkpoints, including the earlier two-event trial, and shared
+   WN2 input caches are reused.
 5. To refresh figures later, set `BUILD_COMBINED_UNION = False`; this uses only
    saved three-region scalar tables. Leave the limit None for the full saved sample.
 
@@ -61,7 +65,8 @@ union reliability curve. The union's crossing frequency can differ because its
 spatial mean has a different distribution. Keep event selection, forecast leads,
 member count, variable and units fixed when comparing these views.
 
-CRPSS needs a matching union climatology. In optional 8b, preview the separate
+CRPSS needs a matching union climatology. Optional 8b defaults to
+`RUN_COMBINED_CRPSS = False`, so Run all skips it. Enable this switch to preview the separate
 reference, then enable `BUILD_COMBINED_REFERENCE = True` when ready to calculate
 its missing historical ERA5 targets. The default batch is 25 targets; None means
 all remaining targets. This does not request WN2 data. The reference uses the same
