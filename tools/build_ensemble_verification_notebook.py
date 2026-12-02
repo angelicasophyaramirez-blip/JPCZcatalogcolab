@@ -77,8 +77,9 @@ cells = [
     calculation for **all selected events**, using all 64 members at every lead.
     The selected count comes from your Drive catalog (39 in the last run), not a
     fixed event limit. Previously completed union checkpoints are reused.
-    Optional winter retrieval and new climatology downloads remain off. Section 8b
-    is skipped until you explicitly enable matching-union CRPSS.
+    Section 8b then resumes the matching historical ERA5 climatology for all
+    remaining reference dates and calculates combined-area CRPSS automatically.
+    Optional winter retrieval stays off; it is a separate sampling design.
 
     PV-source attribution (upper, interior, surface) remains in the separate piecewise-PV
     analysis described in the proposal. A vortex flag does not assign an upper-level
@@ -692,15 +693,18 @@ cells = [
         print('Preview only. Set BUILD_COMBINED_UNION=True above to calculate the combined-area batch.')
     '''),
     cell('markdown', '''
-    ### 8b · Matching union climatology and CRPSS (optional, after 8a)
+    ### 8b · Matching union climatology and CRPSS (runs after 8a)
 
     Old reference polygon means cannot supply a union reference. This cell keeps
     the same frozen reference dates but uses a **new three-region reference folder**.
-    This optional section is skipped during Run all by default. Set
-    `RUN_COMBINED_CRPSS = True` to preview saved reference readiness and report skill.
+    Run all automatically resumes all remaining historical ERA5 reference targets,
+    saves each successful target, and calculates CRPSS when the reference is complete.
+    Matching completed union targets are reused. Set `BUILD_COMBINED_REFERENCE = False`
+    for a later saved-only report, or `RUN_COMBINED_CRPSS = False` to skip this section.
     A missing union reference is expected until it is built; it does not mean the
-    original reference was lost. Preview mode reads saved targets and reports pending counts. Enable the build
-    flag only when ready to calculate its missing ERA5 targets. No WN2 fields are
+    original reference was lost. The earlier two-region scalar means cannot recover
+    the overlap correction; missing union targets require historical ERA5 grids.
+    No WN2 fields are
     retrieved here. After the reference is complete, CRPSS is reported for all three
     regions and each observed category, using a ratio of mean paired case scores.
     Until then, reference readiness is shown explicitly; no substitute skill value
@@ -708,9 +712,9 @@ cells = [
     '''),
     cell('code', '''
     # @title 8b · Preview/resume the union reference and report matched CRPSS
-    RUN_COMBINED_CRPSS = False  # Leave off for the current combined-area batch.
-    BUILD_COMBINED_REFERENCE = False
-    COMBINED_REFERENCE_CASES_PER_RUN = 25  # None: all remaining reference targets
+    RUN_COMBINED_CRPSS = True  # Run all continues from 8a through matching CRPSS.
+    BUILD_COMBINED_REFERENCE = True  # Resume missing historical ERA5 union targets; False: saved targets only.
+    COMBINED_REFERENCE_CASES_PER_RUN = None  # All remaining targets; each completed target is checkpointed.
     UNION_CLIMATOLOGY_KIND = globals().get('CLIMATOLOGY_KIND', 'Historical JPCZ cases')
     UNION_REFERENCE_START_UTC = globals().get('REFERENCE_START_UTC', '2000-01-01')
     UNION_REFERENCE_END_UTC = globals().get('REFERENCE_END_UTC', '2022-01-01')
@@ -732,9 +736,18 @@ cells = [
             if pd.Timestamp(_definition['end_utc_exclusive']) > pd.to_datetime(_scores.init_time_utc, utc=True).min():
                 raise ValueError('Union reference overlaps forecast initializations; choose an earlier end.')
             _reference_dir = OUTPUT_DIR/'climatology'/(_run['id']+'_with_union_'+_signature)
+            _reusable, _reuse_audit = compatible_reference_folders(OUTPUT_DIR, _definition)
+            print('Existing Drive reference folders checked before retrieval:')
+            display(_reuse_audit)
+            _reference_dir.mkdir(parents=True, exist_ok=True)
+            _reuse_audit.to_csv(_reference_dir/'drive_reference_reuse_audit.csv', index=False)
+            _union_identity = checkpoint_identity(archive, _run['spec'], include_union=True)
+            _union_cache_signature = hashlib.sha256(json.dumps(_union_identity, sort_keys=True).encode()).hexdigest()[:16]
             _status = build_saved_climatology(_union_schedule, _reference_dir, _definition, _run['spec'],
                 job_runner=make_forecast_job_runner(archive) if BUILD_COMBINED_REFERENCE else None,
-                download_missing=BUILD_COMBINED_REFERENCE, limit=COMBINED_REFERENCE_CASES_PER_RUN)
+                download_missing=BUILD_COMBINED_REFERENCE, limit=COMBINED_REFERENCE_CASES_PER_RUN,
+                shared_reference_cache=OUTPUT_DIR/'checkpoints'/_union_cache_signature,
+                reusable_reference_folders=_reusable)
             print('Union reference:', _status['completed_targets'], '/', _status['expected_targets'], _reference_dir)
             for _group in ('All', 'Vortex', 'Non-vortex', 'Unknown'):
                 _skill_dir = Path(_run['directory'])/'crpss'

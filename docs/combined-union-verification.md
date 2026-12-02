@@ -18,7 +18,8 @@ would have 351 rows (39 x 3 regions x 3 leads), still 39 independent events.
 
 1. Open the updated Notebook 37 and use **Runtime → Run all** with the defaults.
    Sections 4-6 read the saved original analysis, section 7 leaves winter retrieval
-   off, section 8a resumes the combined-area batch, and optional 8b is skipped.
+   off, section 8a resumes the combined-area batch, and 8b then builds the matching
+   historical ERA5 reference and calculates CRPSS when it is complete.
    Alternatively, run setup sections 1-3 and then 8a directly.
 2. In 8a, the defaults are `BUILD_COMBINED_UNION = True` and `COMBINED_EVENT_LIMIT = None`.
    This processes every selected event; the count comes from the current Drive
@@ -65,12 +66,22 @@ union reliability curve. The union's crossing frequency can differ because its
 spatial mean has a different distribution. Keep event selection, forecast leads,
 member count, variable and units fixed when comparing these views.
 
-CRPSS needs a matching union climatology. Optional 8b defaults to
-`RUN_COMBINED_CRPSS = False`, so Run all skips it. Enable this switch to preview the separate
-reference, then enable `BUILD_COMBINED_REFERENCE = True` when ready to calculate
-its missing historical ERA5 targets. The default batch is 25 targets; None means
-all remaining targets. This does not request WN2 data. The reference uses the same
+CRPSS needs a matching union climatology. Section 8b defaults to
+`RUN_COMBINED_CRPSS = True`, `BUILD_COMBINED_REFERENCE = True`, and
+`COMBINED_REFERENCE_CASES_PER_RUN = None`. Run all continues automatically from
+the event batch through all remaining historical ERA5 reference targets and
+CRPSS. Each successful target is saved immediately; rerunning 8b reuses completed
+targets and retries missing or failed ones. Set the build flag False for saved-only
+reports, or the run flag False to skip this section. This does not request WN2 data.
+The reference uses the same
 frozen historical dates but saves all three regional means in a new folder.
+Before retrieval, it checks its own target files, matching ensemble ERA5 checkpoints,
+and other saved climatology folders with identical field/source/grid/diagnostic/region
+definitions. Compatible exact-time final ERA5 targets are copied, even across different
+reference schedules. `drive_reference_reuse_audit.csv` records compatible and rejected
+folders; the output reports the reused and remaining target counts before downloads.
+Notebook 35 map-derived divergence uses a different diagnostic and its cached winds
+lack Notebook 37's full derivative halo; those are not substituted into this reference.
 Two-region references are rejected for union scoring. No substitute CRPSS is
 reported while that reference is incomplete. Once complete, All / Vortex /
 Non-vortex / Unknown skill summaries use the ratio of mean paired case scores.

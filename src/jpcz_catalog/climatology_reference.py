@@ -51,8 +51,26 @@ def climatology_definition(schedule, calculation, *, kind, start, end):
     return definition, signature
 
 
+def compatible_reference_folders(output_dir, definition):
+    """Find earlier Drive references by calculation identity, not folder name or sample."""
+    folders, audit = [], []
+    for path in sorted((Path(output_dir) / 'climatology').glob('*/reference_settings.json')):
+        try:
+            saved = json.loads(path.read_text())
+            matches = (saved.get('calculation') == definition['calculation']
+                       and saved.get('field', 'divergence') == definition['field'])
+            if matches:
+                folders.append(path.parent)
+            reason = 'matching calculation; exact targets checked individually' if matches else 'different field, regions, source or diagnostic'
+        except (OSError, ValueError):
+            matches, reason = False, 'unreadable reference metadata'
+        audit.append(dict(directory=str(path.parent), compatible=matches, reason=reason))
+    return folders, pd.DataFrame(audit, columns=['directory', 'compatible', 'reason'])
+
+
 def build_saved_climatology(schedule, destination, definition, spec, *, job_runner=None,
-                            download_missing=False, limit=25, shared_reference_cache=None, progress=print):
+                            download_missing=False, limit=25, shared_reference_cache=None,
+                            reusable_reference_folders=(), progress=print):
     """Save each target immediately; decode weather only in the existing bounded worker.
 
     Preview/reopen mode reads JSON/scalar caches only. A complete frozen schedule is
@@ -75,6 +93,18 @@ def build_saved_climatology(schedule, destination, definition, spec, *, job_runn
     statuses = []; values = []; attempted = 0
     field_identity = dict(field=spec.key, pressure_hpa=spec.level, units=spec.units,
         calculation=definition['calculation'])
+    reusable = []
+    for folder in reusable_reference_folders:
+        folder = Path(folder)
+        if folder == destination:
+            continue
+        try:
+            saved = json.loads((folder/'reference_settings.json').read_text())
+            if (saved.get('calculation') == definition['calculation']
+                    and saved.get('field', 'divergence') == definition['field']):
+                reusable.append(folder/'targets')
+        except (OSError, ValueError):
+            continue
 
     def checked(data, target):
         if data.get('valid_time') != target or data.get('reference_product', 'ERA5') != 'ERA5':
@@ -118,6 +148,16 @@ def build_saved_climatology(schedule, destination, definition, spec, *, job_runn
                         data = checked(saved['data'], target)
                         atomic_json_file(path, dict(request=identity, data=data))
                     except (KeyError, ValueError): pass
+        if data is None:
+            for targets in reusable:
+                try:
+                    saved = json.loads((targets/path.name).read_text())
+                    if saved.get('request') == identity:
+                        data = checked(saved['data'], target)
+                        atomic_json_file(path, dict(request=identity, data=data))
+                        break
+                except (OSError, KeyError, ValueError):
+                    continue
         statuses.append(dict(reference_key=row.reference_key, valid_time_utc=target, status='cached' if data else 'pending', error=''))
         if data is None:
             pending.append((row, path, identity, len(statuses)-1))
@@ -127,6 +167,8 @@ def build_saved_climatology(schedule, destination, definition, spec, *, job_runn
                     valid_time_utc=target, polygon=region, field=spec.key, field_title=spec.title,
                     pressure_hpa=spec.level, units=spec.units, value=data['values'][region], reference_product='ERA5'))
     save_progress()
+    progress(f'Reference cache check: {len(schedule)-len(pending)}/{len(schedule)} targets reused; '
+             f'{len(pending)} missing or incompatible targets remain.')
     for row, path, identity, status_index in pending:
         if not download_missing or (limit is not None and attempted >= limit): break
         attempted += 1

@@ -222,6 +222,66 @@ def test_embedded_union_preview_cells_need_no_weather_or_original_batch(tmp_path
     exec(compile(code.replace('BUILD_COMBINED_UNION = True', 'BUILD_COMBINED_UNION = False'), 'union_preview', 'exec'), namespace)
     assert namespace['union_field_runs'] == []
     reference_code = next(cell.source for cell in notebook.cells if cell.cell_type == 'code' and cell.source.startswith('# @title 8b'))
-    assert 'RUN_COMBINED_CRPSS = False' in reference_code
+    assert 'RUN_COMBINED_CRPSS = True' in reference_code
     exec(compile(reference_code, 'union_reference_preview', 'exec'), namespace)
     assert not (tmp_path / 'catalog').exists()
+
+
+def test_reference_reuses_other_matching_drive_folders_before_weather(tmp_path):
+    schedule, original, _, _, _ = reference_inputs(tmp_path)
+    calculation = dict(original, spatial_union=v.spatial_union_settings())
+    definition, _ = c.climatology_definition(schedule, calculation,
+        kind='Historical JPCZ cases', start='2000-01-01', end='2022-01-01')
+    def job(kind, payload):
+        return dict(valid_time=payload['valid_time'], source_store=v.ERA5_STORE, reference_product='ERA5',
+            values={region: -1. for region in v.verification_regions(include_union=True)})
+    old = tmp_path/'climatology'/'earlier_matching_reference'
+    c.build_saved_climatology(schedule, old, definition, v.DIVERGENCE_SPEC,
+        job_runner=job, download_missing=True, limit=None, progress=lambda _: None)
+    incompatible = tmp_path/'climatology'/'two_regions'
+    incompatible.mkdir()
+    original_definition, _ = c.climatology_definition(schedule, original,
+        kind='Historical JPCZ cases', start='2000-01-01', end='2022-01-01')
+    (incompatible/'reference_settings.json').write_text(json.dumps(original_definition))
+    # Target overlap may be reused even when the historical sampling dates change.
+    new_definition, _ = c.climatology_definition(schedule, calculation,
+        kind='Historical JPCZ cases', start='1999-01-01', end='2022-01-01')
+    sources, audit = c.compatible_reference_folders(tmp_path, new_definition)
+    assert sources == [old] and audit.compatible.sum() == 1
+    state = c.build_saved_climatology(schedule, tmp_path/'climatology'/'new', new_definition,
+        v.DIVERGENCE_SPEC, job_runner=lambda *a: pytest.fail('Already saved ERA5 target retrieved again'),
+        download_missing=True, limit=None, reusable_reference_folders=[*sources, incompatible], progress=lambda _: None)
+    assert state['complete'] and state['completed_targets'] == len(schedule)
+    assert set(pd.read_csv(tmp_path/'climatology'/'new'/'reference_status.csv').status) == {'cached'}
+
+
+def test_embedded_union_reference_default_builds_and_scores_in_one_run(tmp_path):
+    import nbformat
+    notebook = nbformat.read(ROOT/'notebooks/37_weathernext2_ensemble_verification.ipynb', as_version=4)
+    namespace = {'__name__': '__main__'}
+    for cell in notebook.cells:
+        if cell.cell_type == 'code' and cell.source.startswith(('# @title 3b', '# @title 3c')):
+            exec(compile(cell.source, 'notebook37_helpers', 'exec'), namespace)
+    _, archive, _ = synthetic_inputs()
+    _, calculation, _, _, _ = reference_inputs(tmp_path)
+    calculation['spatial_union'] = v.spatial_union_settings()
+    destination = tmp_path/'catalog'/'with_combined_union'; destination.mkdir(parents=True)
+    v.continuous_ranked_scores(three_region_tables()).to_csv(destination/'crps_cases.csv', index=False)
+    calls = []
+    def job(kind, payload):
+        assert kind == 'reference' and payload['include_union'] and not payload['allow_era5t']
+        calls.append(payload['valid_time'])
+        return dict(valid_time=payload['valid_time'], source_store=v.ERA5_STORE, reference_product='ERA5',
+            values={region: -1. for region in v.verification_regions(include_union=True)})
+    namespace.update(OUTPUT_DIR=tmp_path, CATALOG_PATH=tmp_path/'catalog.csv', archive=archive,
+        union_field_runs=[dict(id='divergence_925hpa', directory=destination,
+            settings=calculation, spec=v.DIVERGENCE_SPEC)],
+        make_forecast_job_runner=lambda archive: job, display=lambda *a: None,
+        display_saved_verification_image=lambda *a, **k: None)
+    code = next(cell.source for cell in notebook.cells if cell.cell_type == 'code' and cell.source.startswith('# @title 8b'))
+    exec(compile(code, 'union_reference_full_run', 'exec'), namespace)
+    assert len(calls) == 2
+    summary = pd.read_csv(destination/'crpss'/'crpss_summary.csv')
+    assert len(summary) == 9 and v.COMBINED_REGION in set(summary.polygon)
+    namespace['make_forecast_job_runner'] = lambda archive: lambda *a: pytest.fail('Completed reference retrieved on rerun')
+    exec(compile(code, 'union_reference_resume', 'exec'), namespace)
