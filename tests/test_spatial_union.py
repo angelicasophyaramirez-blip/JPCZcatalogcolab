@@ -223,7 +223,7 @@ def test_embedded_union_preview_cells_need_no_weather_or_original_batch(tmp_path
     assert namespace['union_field_runs'] == []
     reference_code = next(cell.source for cell in notebook.cells if cell.cell_type == 'code' and cell.source.startswith('# @title 8b'))
     assert 'RUN_COMBINED_CRPSS = True' in reference_code
-    exec(compile(reference_code, 'union_reference_preview', 'exec'), namespace)
+    exec(compile(reference_code.replace('RUN_COMBINED_CRPSS = True', 'RUN_COMBINED_CRPSS = False'), 'union_reference_preview', 'exec'), namespace)
     assert not (tmp_path / 'catalog').exists()
 
 
@@ -283,5 +283,16 @@ def test_embedded_union_reference_default_builds_and_scores_in_one_run(tmp_path)
     assert len(calls) == 2
     summary = pd.read_csv(destination/'crpss'/'crpss_summary.csv')
     assert len(summary) == 9 and v.COMBINED_REGION in set(summary.polygon)
+    # Simulate a restart: 8b reopens the saved union tables without running 8a.
+    tables = three_region_tables()
+    for name, frame in tables.items(): frame.to_csv(destination/f'{name}.csv', index=False)
+    pd.DataFrame(columns=['review_key']).to_csv(destination/'era5_reference.csv', index=False)
+    pd.DataFrame(columns=['review_key', 'lead_hours']).to_csv(destination/'batch_status.csv', index=False)
+    (destination/'calculation_settings.json').write_text(json.dumps(calculation))
+    selected = tables['case_ranks'].drop_duplicates('review_key').copy()
+    namespace.update(selected=selected, base_result_directory=tmp_path/'catalog',
+        VERIFY_FIELDS=[dict(field='divergence', level=925, threshold=-2)])
+    namespace.pop('union_field_runs')
+    archive.run = lambda *a: pytest.fail('Saved union reload accessed forecast archive')
     namespace['make_forecast_job_runner'] = lambda archive: lambda *a: pytest.fail('Completed reference retrieved on rerun')
     exec(compile(code, 'union_reference_resume', 'exec'), namespace)

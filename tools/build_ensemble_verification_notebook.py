@@ -80,6 +80,11 @@ cells = [
     Section 8b then resumes the matching historical ERA5 climatology for all
     remaining reference dates and calculates combined-area CRPSS automatically.
     Optional winter retrieval stays off; it is a separate sampling design.
+    **After a runtime restart:** run setup 1–3, then 8b directly to resume the
+    matching reference. It reopens the completed union tables from Drive automatically.
+    Sections 4–7 and the weather batch in 8a need not be repeated.
+    **Section 9** collects the saved summary figures into one PDF and a ZIP of
+    figures/tables. It works after mounting Drive, without the calculation cells.
 
     PV-source attribution (upper, interior, surface) remains in the separate piecewise-PV
     analysis described in the proposal. A vortex flag does not assign an upper-level
@@ -722,9 +727,15 @@ cells = [
         print('Optional union CRPSS skipped. The combined-area results are in 8a. '
               'Your original climatology and CRPSS remain in sections 5c–5d. '
               'Enable RUN_COMBINED_CRPSS only when ready for the separate union reference.')
-    elif not globals().get('union_field_runs'):
-        print('First calculate or reopen the union trial in 8a. No reference data were read.')
     else:
+        if not globals().get('union_field_runs'):
+            if any(name not in globals() for name in ('selected', 'archive', 'VERIFY_FIELDS', 'base_result_directory')):
+                raise RuntimeError('After a runtime restart, run setup sections 1–3, then this cell. Sections 4–7 and 8a are not required.')
+            union_field_runs, union_selected, union_trial = run_union_comparison(
+                selected, archive, OUTPUT_DIR, base_result_directory, VERIFY_FIELDS,
+                build_missing=False, limit=None)
+            if not union_field_runs:
+                raise RuntimeError('No saved union tables found. Run 8a first to calculate the missing combined-area results.')
         _union_schedule = climatology_schedule(CATALOG_PATH, kind=UNION_CLIMATOLOGY_KIND,
             start=UNION_REFERENCE_START_UTC, end=UNION_REFERENCE_END_UTC)
         for _run in union_field_runs:
@@ -760,6 +771,44 @@ cells = [
                     if _group in globals().get('DISPLAY_EVENT_GROUPS', ['Vortex', 'Non-vortex']):
                         display_saved_verification_image(_skill_dir/'crpss_summary.png', max_width=1250)
     '''),
+    cell('markdown', '''
+    ## 9 · Collect all saved summary figures and tables
+
+    No screenshots needed. This reads saved original and combined-union exports,
+    including fixed-bin/CORP reliability, rank histograms, CRPS and available CRPSS.
+    It makes one **bookmarked PDF**, plus a **ZIP of saved PNG/PDF/CSV/Excel/settings**
+    and a file/page index. Nothing is retrieved from ERA5/WN2 or recalculated.
+    If 8b has not finished, its missing figures are simply absent; rerun this cell
+    after 8b finishes to update the collection. The index records unreadable PDFs.
+
+    After a disconnect, this cell needs only Drive to be mounted. The default source
+    is the Catalog result folder. Individual event-score pages are excluded by
+    default for a compact summary; enable them below to collect those too.
+    '''),
+    cell('code', '# @title 9 · Saved figures: one PDF and one download bundle\n'
+         + (PACKAGE/'verification_collection.py').read_text() + '\n' + textwrap.dedent('''
+    from IPython.display import display, FileLink
+    SAVED_RESULTS = Path('/content/drive/MyDrive/JPCZcatalog_outputs/weathernext2_ensemble_verification/catalog')
+    COLLECTION_DIR = SAVED_RESULTS.parent/'review_downloads'
+    INCLUDE_EVENT_SCORE_PAGES = False
+    DOWNLOAD_ZIP = True  # Download the collection; False keeps the files in Drive only.
+    if not SAVED_RESULTS.is_dir():
+        from google.colab import drive
+        drive.mount('/content/drive')
+    collection = collect_saved_verification(SAVED_RESULTS, COLLECTION_DIR,
+        include_event_pages=INCLUDE_EVENT_SCORE_PAGES)
+    print('Saved files:', collection['saved_files'], '| combined PDF pages:', collection['pdf_pages'],
+          '| unreadable PDFs:', collection['pdf_errors'])
+    print('Drive folder:', COLLECTION_DIR)
+    print('No weather retrieval or score recalculation.')
+    for key in ('pdf', 'zip', 'index'):
+        if collection[key] is not None:
+            print(key.upper()+':', collection[key])
+            display(FileLink(str(collection[key])))
+    if DOWNLOAD_ZIP:
+        from google.colab import files
+        files.download(str(collection['zip']))
+    ''')),
 ]
 
 for i, item in enumerate(cells):

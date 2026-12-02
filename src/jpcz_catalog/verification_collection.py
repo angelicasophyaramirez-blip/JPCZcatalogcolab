@@ -1,0 +1,74 @@
+"""Collect existing Notebook 37 exports; no weather access or score calculation."""
+import csv
+from pathlib import Path
+from zipfile import ZipFile, ZIP_DEFLATED
+
+
+def collect_saved_verification(result_root, destination, *, include_event_pages=False):
+    """Merge saved figure PDFs and zip their PNGs/tables, with a file/page index."""
+    from pypdf import PdfReader, PdfWriter
+    root, destination = Path(result_root).resolve(), Path(destination).resolve()
+    if not root.is_dir():
+        raise ValueError(f'Saved results folder not found: {root}. Mount Drive first.')
+    if destination == root or root in destination.parents:
+        raise ValueError('Put the collection outside the source result folder.')
+    extensions = {'.pdf', '.png', '.csv', '.json', '.xlsx'}
+    sources = []
+    for path in root.rglob('*'):
+        relative = path.relative_to(root)
+        if any(part.startswith('.') or part in ('checkpoints', 'targets') for part in relative.parts):
+            continue
+        if not include_event_pages and 'case_scores' in relative.parts:
+            continue
+        if path.is_file() and path.suffix.lower() in extensions and path.stat().st_size:
+            sources.append(path)
+    sources.sort(key=lambda path: ('with_combined_union' in path.relative_to(root).parts,
+                                   str(path.relative_to(root))))
+    if not sources:
+        raise ValueError('No saved figures or supporting tables found in this result folder.')
+    destination.mkdir(parents=True, exist_ok=True)
+    writer = PdfWriter()
+    rows, page_count = [], 0
+    for path in sources:
+        relative = str(path.relative_to(root))
+        row = dict(file=relative, bytes=path.stat().st_size, first_page='', pages='', status='saved')
+        if path.suffix.lower() == '.pdf':
+            try:
+                reader = PdfReader(path)
+                count = len(reader.pages)
+                if not count:
+                    raise ValueError('PDF has no pages')
+                writer.append(reader, outline_item=relative, import_outline=False)
+                row.update(first_page=page_count+1, pages=count, status='included_in_pdf')
+                page_count += count
+            except Exception as error:
+                row['status'] = f'pdf_error: {type(error).__name__}: {error}'
+        rows.append(row)
+    pdf = destination/'notebook37_saved_figures.pdf'
+    if page_count:
+        temporary = pdf.with_suffix('.tmp.pdf')
+        with temporary.open('wb') as stream:
+            writer.write(stream)
+        if len(PdfReader(temporary).pages) != page_count:
+            raise ValueError('Merged PDF page count does not match its index.')
+        temporary.replace(pdf)
+    else:
+        pdf.unlink(missing_ok=True)
+    writer.close()
+    index = destination/'saved_output_index.csv'
+    with index.open('w', newline='') as stream:
+        out = csv.DictWriter(stream, fieldnames=['file', 'bytes', 'first_page', 'pages', 'status'])
+        out.writeheader(); out.writerows(rows)
+    archive = destination/'notebook37_saved_figures_and_tables.zip'
+    temporary = archive.with_suffix('.tmp.zip')
+    with ZipFile(temporary, 'w', compression=ZIP_DEFLATED, compresslevel=1) as bundle:
+        for path in sources:
+            bundle.write(path, 'saved_outputs/'+str(path.relative_to(root)))
+        bundle.write(index, index.name)
+        if page_count:
+            bundle.write(pdf, pdf.name)
+    temporary.replace(archive)
+    return dict(pdf=pdf if page_count else None, zip=archive, index=index,
+                saved_files=len(rows), pdf_pages=page_count,
+                pdf_errors=sum(row['status'].startswith('pdf_error:') for row in rows),
+                weather_retrieved=False, scores_recalculated=False)
