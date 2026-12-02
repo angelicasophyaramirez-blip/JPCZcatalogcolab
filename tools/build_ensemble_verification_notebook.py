@@ -72,17 +72,15 @@ cells = [
     regions. Its new checkpoints and reports live in `with_combined_union/`; the
     existing two-region files are retained.
 
-    **For the current saved analysis, use Runtime → Run all.** Leave the defaults:
-    sections 4–6 read the original saved results; section 8a resumes the combined-area
-    calculation for **all selected events**, using all 64 members at every lead.
-    The selected count comes from your Drive catalog (39 in the last run), not a
-    fixed event limit. Previously completed union checkpoints are reused.
-    Section 8b then resumes the matching historical ERA5 climatology for all
-    remaining reference dates and calculates combined-area CRPSS automatically.
-    Optional winter retrieval stays off; it is a separate sampling design.
-    **After a runtime restart:** run setup 1–3, then 8b directly to resume the
-    matching reference. It reopens the completed union tables from Drive automatically.
-    Sections 4–7 and the weather batch in 8a need not be repeated.
+    **Fast saved-only 8b:** run setup **1–3, through 3d**, then jump directly to **8b**.
+    Leave the defaults unchanged. It reopens the saved union scores and compatible
+    historical references from Drive. If the matching reference is complete, it
+    calculates CRPSS; otherwise it reports missing dates without requesting data.
+    **Skip sections 4–7 and 8a** for this shortcut. Run all also redraws many saved
+    figures, so it takes longer than the direct 8b shortcut.
+    Both union build switches and winter retrieval default to **False**. Missing
+    weather inputs are retrieved only after explicitly enabling the relevant build
+    switch. The selected event count comes from your catalog, not a fixed limit.
     **Section 9** collects the saved summary figures into one PDF and a ZIP of
     figures/tables. It works after mounting Drive, without the calculation cells.
 
@@ -649,10 +647,9 @@ cells = [
     displacement within the union. A smaller CRPS is not automatically a better
     coastal forecast; compare it alongside both original regions.
 
-    **Full batch:** the build flag is enabled and the event limit is **None** below.
-    This processes all selected events and reuses completed union checkpoints,
-    including the two-event trial. Set the limit to `2` for a small trial instead.
-    Set the build flag back to False to replot saved union tables only.
+    **Saved-only default:** the build flag is False and the event limit is None.
+    This reopens all saved selected events without retrieving missing weather inputs.
+    For new calculations only, explicitly set `BUILD_COMBINED_UNION = True`.
 
     The original two-region scalar means cannot reconstruct the union. This stage
     reuses matching regional WN2 input caches; only missing source inputs are read.
@@ -668,7 +665,7 @@ cells = [
     cell('code', '''
     # @title 8a · Preview, calculate, or reopen the combined-area comparison
     import matplotlib.pyplot as plt
-    BUILD_COMBINED_UNION = True  # Resume this NEW area's batch; False: preview/replot its saved tables only.
+    BUILD_COMBINED_UNION = False  # Saved-only default: no weather jobs. True explicitly retrieves missing union inputs.
     COMBINED_EVENT_LIMIT = None  # All selected events; completed checkpoints resume. Use 2 for a small trial.
     COMBINED_PROBABILITY_BINS = 5
     if any(name not in globals() for name in ('selected', 'archive', 'VERIFY_FIELDS', 'base_result_directory')):
@@ -698,14 +695,19 @@ cells = [
         print('Preview only. Set BUILD_COMBINED_UNION=True above to calculate the combined-area batch.')
     '''),
     cell('markdown', '''
-    ### 8b · Matching union climatology and CRPSS (runs after 8a)
+    ### 8b · Saved union climatology and CRPSS (run directly after setup)
 
     Old reference polygon means cannot supply a union reference. This cell keeps
     the same frozen reference dates but uses a **new three-region reference folder**.
-    Run all automatically resumes all remaining historical ERA5 reference targets,
-    saves each successful target, and calculates CRPSS when the reference is complete.
-    Matching completed union targets are reused. Set `BUILD_COMBINED_REFERENCE = False`
-    for a later saved-only report, or `RUN_COMBINED_CRPSS = False` to skip this section.
+    This cell defaults to **saved results only**. It checks existing compatible
+    reference folders and target checkpoints, assembles their saved values, and
+    calculates CRPSS if the frozen reference is complete. If it is incomplete, it
+    lists the pending dates and stops at a readiness report. **No ERA5/WN2 downloads
+    or weather jobs run with the default settings.**
+    After a runtime restart, run setup **1–3 through 3d**, then this cell directly.
+    It automatically reopens the union scalar tables, so 4–7 and 8a can be skipped.
+    Only set `BUILD_COMBINED_REFERENCE = True` when intentionally retrieving missing
+    historical ERA5 targets. Set `RUN_COMBINED_CRPSS = False` to skip the section.
     A missing union reference is expected until it is built; it does not mean the
     original reference was lost. The earlier two-region scalar means cannot recover
     the overlap correction; missing union targets require historical ERA5 grids.
@@ -716,10 +718,10 @@ cells = [
     is calculated from the old two-region reference or from the test events.
     '''),
     cell('code', '''
-    # @title 8b · Preview/resume the union reference and report matched CRPSS
-    RUN_COMBINED_CRPSS = True  # Run all continues from 8a through matching CRPSS.
-    BUILD_COMBINED_REFERENCE = True  # Resume missing historical ERA5 union targets; False: saved targets only.
-    COMBINED_REFERENCE_CASES_PER_RUN = None  # All remaining targets; each completed target is checkpointed.
+    # @title 8b · Saved-only union reference and CRPSS
+    RUN_COMBINED_CRPSS = True  # Inspect saved reference and report available CRPSS.
+    BUILD_COMBINED_REFERENCE = False  # Saved-only default. True explicitly retrieves missing historical ERA5 targets.
+    COMBINED_REFERENCE_CASES_PER_RUN = None  # Used only when the build switch is explicitly True.
     UNION_CLIMATOLOGY_KIND = globals().get('CLIMATOLOGY_KIND', 'Historical JPCZ cases')
     UNION_REFERENCE_START_UTC = globals().get('REFERENCE_START_UTC', '2000-01-01')
     UNION_REFERENCE_END_UTC = globals().get('REFERENCE_END_UTC', '2022-01-01')
@@ -760,6 +762,13 @@ cells = [
                 shared_reference_cache=OUTPUT_DIR/'checkpoints'/_union_cache_signature,
                 reusable_reference_folders=_reusable)
             print('Union reference:', _status['completed_targets'], '/', _status['expected_targets'], _reference_dir)
+            if not _status['complete']:
+                print('Matching union reference is incomplete. CRPSS is unavailable until the frozen reference is complete.')
+                print('Saved-only mode: no missing weather data were requested.' if not BUILD_COMBINED_REFERENCE
+                      else 'Rerun this cell to retry missing or failed reference targets.')
+                _pending = pd.read_csv(_reference_dir/'reference_status.csv')
+                display(_pending.loc[~_pending.status.isin(['cached', 'computed']),
+                    ['valid_time_utc', 'status', 'error']])
             for _group in ('All', 'Vortex', 'Non-vortex', 'Unknown'):
                 _skill_dir = Path(_run['directory'])/'crpss'
                 if _group != 'All': _skill_dir = _skill_dir/_group.lower().replace('-', '_')

@@ -218,8 +218,8 @@ def test_embedded_union_preview_cells_need_no_weather_or_original_batch(tmp_path
         base_result_directory=tmp_path/'catalog', VERIFY_FIELDS=[dict(field='divergence',level=925,threshold=-2)],
         ALLOW_ERA5T=False, display=lambda *args: None)
     code = next(cell.source for cell in notebook.cells if cell.cell_type == 'code' and cell.source.startswith('# @title 8a'))
-    assert 'BUILD_COMBINED_UNION = True' in code and 'COMBINED_EVENT_LIMIT = None' in code
-    exec(compile(code.replace('BUILD_COMBINED_UNION = True', 'BUILD_COMBINED_UNION = False'), 'union_preview', 'exec'), namespace)
+    assert 'BUILD_COMBINED_UNION = False' in code and 'COMBINED_EVENT_LIMIT = None' in code
+    exec(compile(code, 'union_preview', 'exec'), namespace)
     assert namespace['union_field_runs'] == []
     reference_code = next(cell.source for cell in notebook.cells if cell.cell_type == 'code' and cell.source.startswith('# @title 8b'))
     assert 'RUN_COMBINED_CRPSS = True' in reference_code
@@ -255,7 +255,7 @@ def test_reference_reuses_other_matching_drive_folders_before_weather(tmp_path):
     assert set(pd.read_csv(tmp_path/'climatology'/'new'/'reference_status.csv').status) == {'cached'}
 
 
-def test_embedded_union_reference_default_builds_and_scores_in_one_run(tmp_path):
+def test_embedded_union_reference_saved_default_and_opt_in_build(tmp_path):
     import nbformat
     notebook = nbformat.read(ROOT/'notebooks/37_weathernext2_ensemble_verification.ipynb', as_version=4)
     namespace = {'__name__': '__main__'}
@@ -279,7 +279,16 @@ def test_embedded_union_reference_default_builds_and_scores_in_one_run(tmp_path)
         make_forecast_job_runner=lambda archive: job, display=lambda *a: None,
         display_saved_verification_image=lambda *a, **k: None)
     code = next(cell.source for cell in notebook.cells if cell.cell_type == 'code' and cell.source.startswith('# @title 8b'))
-    exec(compile(code, 'union_reference_full_run', 'exec'), namespace)
+    namespace['make_forecast_job_runner'] = lambda *a: pytest.fail('Saved-only cell created a weather worker')
+    archive.run = lambda *a: pytest.fail('Saved-only cell accessed WN2')
+    namespace['open_verification_era5'] = lambda *a: pytest.fail('Saved-only cell opened ERA5')
+    assert 'BUILD_COMBINED_REFERENCE = False' in code
+    exec(compile(code, 'union_reference_saved_missing', 'exec'), namespace)
+    assert not calls and namespace['_status']['completed_targets'] == 0
+    assert not (destination/'crpss'/'crpss_summary.csv').exists()
+    namespace['make_forecast_job_runner'] = lambda archive: job
+    opt_in = code.replace('BUILD_COMBINED_REFERENCE = False', 'BUILD_COMBINED_REFERENCE = True')
+    exec(compile(opt_in, 'union_reference_full_run', 'exec'), namespace)
     assert len(calls) == 2
     summary = pd.read_csv(destination/'crpss'/'crpss_summary.csv')
     assert len(summary) == 9 and v.COMBINED_REGION in set(summary.polygon)
@@ -294,5 +303,5 @@ def test_embedded_union_reference_default_builds_and_scores_in_one_run(tmp_path)
         VERIFY_FIELDS=[dict(field='divergence', level=925, threshold=-2)])
     namespace.pop('union_field_runs')
     archive.run = lambda *a: pytest.fail('Saved union reload accessed forecast archive')
-    namespace['make_forecast_job_runner'] = lambda archive: lambda *a: pytest.fail('Completed reference retrieved on rerun')
+    namespace['make_forecast_job_runner'] = lambda *a: pytest.fail('Saved-only resumed cell created a worker')
     exec(compile(code, 'union_reference_resume', 'exec'), namespace)

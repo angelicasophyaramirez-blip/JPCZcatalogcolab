@@ -14,30 +14,21 @@ Vortex / Non-vortex / Unknown classification. One event still contributes one
 case per region and lead. With all 39 previous cases complete, the rank table
 would have 351 rows (39 x 3 regions x 3 leads), still 39 independent events.
 
-## Run the combined-area batch
+## Fast saved-only 8b after a disconnect
 
-1. Open the updated Notebook 37 and use **Runtime → Run all** with the defaults.
-   Sections 4-6 read the saved original analysis, section 7 leaves winter retrieval
-   off, section 8a resumes the combined-area batch, and 8b then builds the matching
-   historical ERA5 reference and calculates CRPSS when it is complete.
-   Alternatively, run setup sections 1-3 and then 8a directly.
-2. In 8a, the defaults are `BUILD_COMBINED_UNION = True` and `COMBINED_EVENT_LIMIT = None`.
-   This processes every selected event; the count comes from the current Drive
-   catalog rather than being hard-coded. Use `2` for a small trial instead. The base
-   `LOAD_SAVED_RESULTS_ONLY` switch can stay True for the original analysis; the
-   separate union build flag explicitly controls this new calculation.
-3. Review the new three-region rank/CRPS comparisons, union reliability diagrams,
-   category counts, coverage/status tables and original-versus-union values.
-4. Rerun 8a after a disconnect to resume remaining selected events.
-   Completed union checkpoints, including the earlier two-event trial, and shared
-   WN2 input caches are reused.
-5. To refresh figures later, set `BUILD_COMBINED_UNION = False`; this uses only
-   saved three-region scalar tables. Leave the limit None for the full saved sample.
+1. Run setup sections 1-3, through 3d, then jump directly to **8b**.
+2. Leave `RUN_COMBINED_CRPSS = True` and `BUILD_COMBINED_REFERENCE = False`.
+3. It reopens the saved union scores and checks compatible saved references. If
+   the frozen reference is complete, it calculates CRPSS. Otherwise it displays
+   missing dates without requesting weather inputs or creating a weather worker.
+4. Skip sections 4-7 and 8a for this shortcut. Run all also regenerates saved
+   figures and takes longer. The defaults still leave weather retrieval off.
 
-If 8a finished before a runtime disconnect, run setup sections 1-3 and then 8b
-directly. It automatically reopens the saved union scalar tables; it does not
-repeat the event batch or regenerate its figures. If only the browser disconnected
-and the same runtime remains alive, the existing variables may still be available.
+To build genuinely missing event inputs later, explicitly enable
+`BUILD_COMBINED_UNION = True` in 8a. To build missing historical union reference
+targets, explicitly enable `BUILD_COMBINED_REFERENCE = True` in 8b. These switches
+default False. Completed checkpoints are reused; None selects all remaining
+events/reference dates only when the corresponding build switch is enabled.
 
 ## Collect the saved results
 
@@ -86,12 +77,12 @@ spatial mean has a different distribution. Keep event selection, forecast leads,
 member count, variable and units fixed when comparing these views.
 
 CRPSS needs a matching union climatology. Section 8b defaults to
-`RUN_COMBINED_CRPSS = True`, `BUILD_COMBINED_REFERENCE = True`, and
-`COMBINED_REFERENCE_CASES_PER_RUN = None`. Run all continues automatically from
-the event batch through all remaining historical ERA5 reference targets and
-CRPSS. Each successful target is saved immediately; rerunning 8b reuses completed
-targets and retries missing or failed ones. Set the build flag False for saved-only
-reports, or the run flag False to skip this section. This does not request WN2 data.
+`RUN_COMBINED_CRPSS = True`, `BUILD_COMBINED_REFERENCE = False`, and
+`COMBINED_REFERENCE_CASES_PER_RUN = None`. Saved-only mode assembles compatible
+existing targets and reports reference readiness before CRPSS. It never retrieves
+missing targets. With an explicitly enabled build switch, each successful target
+is saved immediately and reruns retry missing or failed ones. Set the run flag
+False to skip the section. This does not request WN2 data.
 The reference uses the same
 frozen historical dates but saves all three regional means in a new folder.
 Before retrieval, it checks its own target files, matching ensemble ERA5 checkpoints,
