@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-ASSESSMENT_VERSION = 3
+ASSESSMENT_VERSION = 4
 ASSESSMENT_GROUPS = ('Vortex', 'Non-vortex')
 ASSESSMENT_COLORS = {'All': '#34475a', 'Vortex': '#087f8c', 'Non-vortex': '#b75b23', 'Unknown': '#777777'}
 ASSESSMENT_KEYS = ['review_key', 'polygon', 'lead_hours']
@@ -198,6 +198,7 @@ def _assessment_table(ax, data, headers, widths=None, font=10):
         cell.set_edgecolor('#d9e2e8'); cell.set_linewidth(.6)
         cell.set_facecolor('#e8f0f4' if row == 0 else ('#f5f8fa' if row % 2 == 0 else 'white'))
         if row == 0: cell.set_text_props(weight='bold', color='#182d3b')
+        if row == 0 and len(data)>12: cell.set_height(cell.get_height()*1.8)
     return table
 
 
@@ -211,6 +212,8 @@ def plot_collective_assessment(blocks, metrics):
     reference_label = ' / '.join(map(str,reference_counts))+' saved historical targets' if reference_counts else 'matching historical reference unavailable'
     fig = _assessment_base('Collective forecast assessment',
         f'{first.field_title} | {len(all_cases)} observed JPCZ cases | 64 members | {dates.min():%Y-%m-%d} to {dates.max():%Y-%m-%d} | preliminary ERA5T: {preliminary}')
+    if metrics.lead_days.nunique() > 3:
+        fig.set_size_inches(16, 13)
     headers = ['Region', 'Lead', 'CRPS', 'Ref.\nCRPS', 'CRPSS\n(%)', 'Brier', 'ROC\nAUC']
     for index, group in enumerate(ASSESSMENT_GROUPS):
         frame = metrics.loc[metrics.event_group.eq(group)].copy()
@@ -248,7 +251,7 @@ def plot_collective_assessment(blocks, metrics):
     return fig
 
 
-def plot_assessment_detail(block, metrics, lead):
+def plot_assessment_detail(block, metrics, lead, *, prioritize_continuous=False):
     import matplotlib.pyplot as plt
     from matplotlib.ticker import PercentFormatter
     scores = block['scores'].loc[block['scores'].lead_hours.eq(lead)]
@@ -290,6 +293,23 @@ def plot_assessment_detail(block, metrics, lead):
         rel_ax.plot(x, y, 'o-', color=color, lw=1.8, label=group)
         fpr, tpr, auc = saved_roc(p.forecast_probability, p.observed)
         if len(fpr): roc_ax.plot(fpr, tpr, 'o-', markersize=3, color=color, label=f'{group}: {auc:.2f}')
+    if prioritize_continuous:
+        rel_ax.clear(); roc_ax.clear()
+        for group in ASSESSMENT_GROUPS:
+            line = metrics.loc[metrics.polygon.eq(first.polygon) & metrics.event_group.eq(group)].sort_values('lead_days')
+            rel_ax.plot(line.lead_days, line.crpss_percent, 'o-', color=ASSESSMENT_COLORS[group], label=group)
+        rel_ax.axhline(0, color='.35', linestyle='--', linewidth=1)
+        rel_ax.axvline(lead//24, color='.65', linestyle=':', linewidth=1)
+        rel_ax.set(title='CRPSS against historical reference', xlabel='Forecast lead (days)', ylabel='CRPSS (%)',
+                   xticks=sorted(metrics.lead_days.unique()))
+        current = metrics.loc[metrics.polygon.eq(first.polygon) & metrics.lead_days.eq(lead//24)
+                              & metrics.event_group.isin(ASSESSMENT_GROUPS)].set_index('event_group').reindex(ASSESSMENT_GROUPS)
+        x = np.arange(len(ASSESSMENT_GROUPS))
+        roc_ax.bar(x-.18, current.mean_crps, .36, label='WN2 CRPS', color='#087f8c')
+        roc_ax.bar(x+.18, current.mean_reference_crps, .36, label='Reference CRPS', color='#b75b23')
+        roc_ax.set(title='Mean error at this lead', xticks=x, xticklabels=ASSESSMENT_GROUPS,
+                   ylabel=f'CRPS ({first.units})')
+        for ax in (rel_ax, roc_ax): ax.grid(axis='y', alpha=.15); ax.set_axisbelow(True)
     for ax in axes:
         handles, labels = ax.get_legend_handles_labels()
         if handles: ax.legend(fontsize=8, loc='best')
@@ -328,8 +348,12 @@ def plot_case_crps_cdf(block, review_key):
     first = case.iloc[0]; rows = list(case.itertuples())
     fig = _assessment_base(f'Event {int(first.event_number)}  |  {first.polygon}  |  {first.event_group}',
         f'{first.field_title} | verifying {first.valid_time_utc} | {first.get("reference_product", "reference product not recorded")} | 64 saved members')
-    grid = fig.add_gridspec(3, len(rows), left=.06, right=.97, bottom=.16, top=.77,
-        height_ratios=[3,1.35,1.2], hspace=.45, wspace=.24)
+    columns = min(3, len(rows)); bands = (len(rows)+columns-1)//columns
+    if bands > 1: fig.set_size_inches(16, 9+4*(bands-1))
+    step=3 if bands>1 else 2
+    heights=([3,1.35,.8]*bands if bands>1 else [3,1.35])+[1.2+.25*max(0,len(rows)-3)]
+    grid = fig.add_gridspec(len(heights), columns, left=.06, right=.97, bottom=.16, top=.80 if bands>1 else .77,
+        height_ratios=heights, hspace=.20 if bands>1 else .45, wspace=.24)
     segments, table = [], []
     for column, row in enumerate(rows):
         members = block['members']
@@ -340,7 +364,8 @@ def plot_case_crps_cdf(block, review_key):
         segment, integral = crps_cdf_segments(values, row.era5_value)
         if not np.isclose(integral, row.crps, rtol=1e-10, atol=1e-11): raise ValueError('Saved CRPS differs from its member/ERA5 CDF integral.')
         edges = np.r_[segment.x_from.to_numpy(), segment.x_through.iloc[-1]]
-        ax = fig.add_subplot(grid[0,column]); gap = fig.add_subplot(grid[1,column], sharex=ax)
+        band, cell = divmod(column, columns)
+        ax = fig.add_subplot(grid[step*band,cell]); gap = fig.add_subplot(grid[step*band+1,cell], sharex=ax)
         ax.stairs(segment.forecast_cdf, edges, baseline=None, color='#087f8c', lw=2, label='WN2 ensemble CDF')
         ax.stairs(segment.era5_step_cdf, edges, baseline=None, color='#c36a1b', lw=2, label='ERA5 step CDF')
         ax.set(title=f'{int(row.lead_days)}-day lead | CRPS = {row.crps:.3f}', ylim=(-.03,1.03), ylabel='Cumulative probability')
@@ -350,12 +375,13 @@ def plot_case_crps_cdf(block, review_key):
         gap.set(ylabel='Squared gap', xlabel=f'Regional mean ({row.units})', ylim=(0,1.03))
         gap.grid(alpha=.12)
         ax.tick_params(labelsize=9); gap.tick_params(labelsize=9)
+        ax.tick_params(axis='x',labelbottom=False)
         segment['lead_days'] = row.lead_days; segment['event_number'] = row.event_number; segment['polygon'] = row.polygon
         segments.append(segment)
         table.append([str(row.lead_days), f'{row.era5_value:.3f}', f'{np.min(values):.3f} / {np.median(values):.3f} / {np.max(values):.3f}',
             f'{row.crps:.3f}', _assessment_number(row.reference_crps),
             _assessment_number(row.reference_crps-row.crps,3,True) if pd.notna(row.reference_crps) else '--'])
-    _assessment_table(fig.add_subplot(grid[2,:]), table,
+    _assessment_table(fig.add_subplot(grid[-1,:]), table,
         ['Lead (d)','ERA5','Members: min / median / max','WN2 CRPS','Ref. CRPS','Ref - WN2'], [.09,.12,.34,.14,.14,.17], font=10)
     fig.text(.045,.09,'CRPS = integral of (forecast CDF - ERA5 step CDF)^2. The shaded LOWER panels have area equal to CRPS.\n'
         'CRPS is nonnegative; 0 is perfect. Negative divergence means convergence, not negative error. '
@@ -366,7 +392,8 @@ def plot_case_crps_cdf(block, review_key):
     return fig, pd.concat(segments,ignore_index=True)
 
 
-def export_saved_assessment(result_root, destination, *, include_case_cdfs=True, case_limit=None):
+def export_saved_assessment(result_root, destination, *, include_case_cdfs=True, case_limit=None,
+                            prioritize_continuous=False):
     """Saved-only PDF/PNG/CSV assessment; unchanged individual CDF pages are reused."""
     import matplotlib.pyplot as plt
     from matplotlib.backends.backend_pdf import PdfPages
@@ -385,7 +412,7 @@ def export_saved_assessment(result_root, destination, *, include_case_cdfs=True,
             pdf.savefig(fig); fig.savefig(destination/f'summary_{len(pages):03d}.png',dpi=150); plt.close(fig)
             for block in selected:
                 for lead in sorted(block['scores'].lead_hours.unique()):
-                    fig = plot_assessment_detail(block, selected_metrics, lead)
+                    fig = plot_assessment_detail(block, selected_metrics, lead, prioritize_continuous=prioritize_continuous)
                     pages.append(dict(page=len(pages)+1,title=f'{key[0]} {key[1]} hPa | {block["key"][3]} | {lead//24} days'))
                     pdf.savefig(fig); fig.savefig(destination/f'summary_{len(pages):03d}.png',dpi=150); plt.close(fig)
     bookmarked_temp = destination/'.collective_summary.bookmarked.tmp.pdf'
@@ -421,12 +448,15 @@ def export_saved_assessment(result_root, destination, *, include_case_cdfs=True,
                         marker.write_text(json.dumps(dict(signature=signature)))
                     combined.append(PdfReader(stem.with_suffix('.pdf')),outline_item=f'#{event.event_number} | {event.event_group} | {block["key"][3]}')
                     case_index.append(dict(page=len(case_index)+1,event_number=int(event.event_number),review_key=event.review_key,
+                        valid_time_utc=str(event.valid_time_utc),
                         field=block['key'][0],pressure_hpa=block['key'][1],polygon=block['key'][3],event_group=event.event_group,
                         pdf=str(stem.with_suffix('.pdf')),status='cached' if cached else 'exported'))
             temporary=destination/'.event_crps_cdfs.tmp.pdf'; combined.write(temporary)
         temporary.replace(case_pdf)
         pd.DataFrame(case_index).to_csv(destination/'event_cdf_page_index.csv',index=False)
     metadata=dict(summary_pages=len(pages),case_cdf_pages=len(case_index),weather_retrieved=False,
+        lead_hours=sorted(set(int(lead) for block in blocks for lead in block['scores'].lead_hours)),
+        main_figures='ranks and CRPSS first' if prioritize_continuous else 'ranks, reliability and ROC',
         sources=[str(block['source']) for block in blocks],probability_bins=5,rank_groups=5,
         sensitivity='leave-one-winter-out mean CRPS range; NOT a confidence interval',
         inference='descriptive estimates; no significance test; event-conditioned sample',

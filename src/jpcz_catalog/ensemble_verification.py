@@ -295,7 +295,7 @@ def run_ensemble_verification(catalog, archive, output_dir, *, era5_reader=open_
             progress(f"  ERA5 unavailable: {ref_error}")
 
         event_ranks = []
-        for request in forecast_requests(row).to_dict("records"):
+        for request in forecast_requests(row, lead_hours=LEAD_HOURS).to_dict("records"):
             lead = request["lead_hours"]
             timing = {"lead_hours": lead, "lead_days": request["lead_days"], "init_time_utc": iso_utc(request["init_time"])}
             status = {**event, **timing, "era5_status": ref_status, "era5_error": ref_error,
@@ -393,7 +393,7 @@ def plot_rank_histograms(ranks, *, grouped=True, title_suffix='All events'):
     largest_bin = bins.case_count.max()
     expectation = bins.uniform_expected_count.iloc[0]
     regions = verification_regions(ranks)
-    fig, axes = plt.subplots(len(regions), 3, figsize=(15, 4 * len(regions)), sharey=True, layout="constrained", squeeze=False)
+    fig, axes = plt.subplots(len(regions), len(LEAD_HOURS), figsize=(5*len(LEAD_HOURS), 4 * len(regions)), sharey=True, layout="constrained", squeeze=False)
     for r, region in enumerate(regions):
         for c, lead in enumerate(LEAD_HOURS):
             ax = axes[r, c]
@@ -684,18 +684,19 @@ def plot_crps_summary(scores, *, title_suffix='All'):
     if scores[['field','pressure_hpa','units']].drop_duplicates().shape[0]!=1:
         raise ValueError('Plot each CRPS variable and level separately.')
     summary=continuous_score_summary(scores);first=scores.iloc[0]
+    days = [lead//24 for lead in LEAD_HOURS]
     regions=verification_regions(scores)
     fig=plt.figure(figsize=(6.5*len(regions),8.5))
     grid=fig.add_gridspec(2,len(regions),height_ratios=[3.2,1.7],left=.08,right=.97,top=.79,bottom=.10,hspace=.27,wspace=.28)
     for column,region in enumerate(regions):
         ax=fig.add_subplot(grid[0,column]);table_ax=fig.add_subplot(grid[1,column])
-        region_summary=summary.loc[summary.polygon.eq(region)].set_index('lead_days').reindex([1,5,10])
-        samples=[scores.loc[scores.polygon.eq(region)&scores.lead_days.eq(lead),'crps'].to_numpy() for lead in (1,5,10)]
-        ax.boxplot(samples,positions=[1,5,10],widths=.9,patch_artist=True,
+        region_summary=summary.loc[summary.polygon.eq(region)].set_index('lead_days').reindex(days)
+        samples=[scores.loc[scores.polygon.eq(region)&scores.lead_days.eq(lead),'crps'].to_numpy() for lead in days]
+        ax.boxplot(samples,positions=days,widths=.9,patch_artist=True,
             boxprops={'facecolor':'#dcebea','edgecolor':'#277f84'},medianprops={'color':'#b06c19','linewidth':1.6},
             flierprops={'marker':'.','markerfacecolor':'#6e8087','markeredgecolor':'#6e8087','markersize':4})
-        ax.plot([1,5,10],region_summary.mean_crps,'o-',color='#087d78',linewidth=2,label='Mean CRPS')
-        ax.set(xticks=[1,5,10],xticklabels=['1 day','5 days','10 days'],xlim=(0,11),ylim=(0,None),
+        ax.plot(days,region_summary.mean_crps,'o-',color='#087d78',linewidth=2,label='Mean CRPS')
+        ax.set(xticks=days,xticklabels=[str(day) for day in days],xlim=(min(days)-1,max(days)+1),ylim=(0,None),
                xlabel='Forecast lead',ylabel=f'CRPS ({first.units})',title=region)
         ax.grid(axis='y',alpha=.22);ax.set_axisbelow(True);ax.legend(frameon=False,loc='upper left')
         table_ax.axis('off')
@@ -704,8 +705,8 @@ def plot_crps_summary(scores, *, title_suffix='All'):
               ['Median CRPS',*[f'{x:.3f}' for x in region_summary.median_crps]],
               ['25th–75th percentile',*[f'{a:.3f}–{b:.3f}' for a,b in zip(region_summary.q25_crps,region_summary.q75_crps)]],
               ['Preliminary ERA5T cases',*[str(int(x)) for x in region_summary.era5t_cases]]]
-        table=table_ax.table(cellText=rows,colLabels=['Statistic','1 day','5 days','10 days'],
-            colWidths=[.43,.19,.19,.19],cellLoc='left',bbox=[0,0,1,1]);table.auto_set_font_size(False);table.set_fontsize(10)
+        table=table_ax.table(cellText=rows,colLabels=['Statistic',*[f'{day} d' for day in days]],
+            colWidths=[.35,*([.65/len(days)]*len(days))],cellLoc='left',bbox=[0,0,1,1]);table.auto_set_font_size(False);table.set_fontsize(10)
         for (r,c),cell in table.get_celld().items():
             cell.set_edgecolor('#d7e0e7');cell.set_linewidth(.6)
             if r==0:cell.set_facecolor('#e6eef3');cell.set_text_props(weight='bold')
@@ -974,7 +975,7 @@ def plot_forecast_probability_counts(probabilities, *, n_bins=10, title_suffix='
     if probabilities.empty:raise ValueError('No complete cases for forecast counts.')
     counts=reliability_bin_counts(probabilities,n_bins=n_bins)
     regions=verification_regions(probabilities)
-    fig,axes=plt.subplots(len(regions),3,figsize=(15,4.25*len(regions)),layout='constrained',squeeze=False)
+    fig,axes=plt.subplots(len(regions),len(LEAD_HOURS),figsize=(5*len(LEAD_HOURS),4.25*len(regions)),layout='constrained',squeeze=False)
     for r,region in enumerate(regions):
         for c,lead in enumerate(LEAD_HOURS):
             ax=axes[r,c];bins=counts.loc[counts.polygon.eq(region)&counts.lead_days.eq(lead//24)]

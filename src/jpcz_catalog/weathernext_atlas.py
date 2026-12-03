@@ -272,14 +272,14 @@ def read_catalog(catalog_path, review_dir, study_start="2023-01-01", study_end=N
     return catalog.loc[included].copy(), report
 
 
-def forecast_requests(row):
+def forecast_requests(row, *, lead_hours=None):
     target = nearest_start_date_time(row["event_start"])
     return pd.DataFrame([{
         "lead_hours": lead, "lead_days": lead // 24,
         "init_time": target - pd.Timedelta(hours=lead), "valid_time": target,
         "event_start": utc_naive(row["event_start"]),
         "onset_offset_hours": (target - utc_naive(row["event_start"])) / pd.Timedelta(hours=1),
-    } for lead in LEAD_HOURS])
+    } for lead in (LEAD_HOURS if lead_hours is None else lead_hours)])
 
 
 class GoogleCloudArchive:

@@ -166,7 +166,7 @@ def plot_corp_forecast_counts(points, *, title_suffix='All'):
     import matplotlib.pyplot as plt
     from matplotlib.ticker import PercentFormatter,MaxNLocator
     regions=verification_regions(points)
-    fig,axes=plt.subplots(len(regions),3,figsize=(14,3.75*len(regions)),layout='constrained',squeeze=False)
+    fig,axes=plt.subplots(len(regions),len(LEAD_HOURS),figsize=(4.7*len(LEAD_HOURS),3.75*len(regions)),layout='constrained',squeeze=False)
     for r,region in enumerate(regions):
         for c,lead in enumerate(LEAD_HOURS):
             frame=points.loc[points.polygon.eq(region)&points.lead_days.eq(lead//24)]

@@ -5,6 +5,7 @@ from pathlib import Path
 import textwrap
 
 ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = ROOT/'src/jpcz_catalog'
 atlas_source = (ROOT / 'src/jpcz_catalog/weathernext_atlas.py').read_text()
 label_names = {'vortex_classification', 'vortex_plot_label', 'vortex_label_metadata', 'refresh_vortex_labels'}
 label_helpers = '\n\n'.join(ast.get_source_segment(atlas_source, node) for node in ast.parse(atlas_source).body
@@ -65,7 +66,7 @@ cells = [
     cell('code', '''
     import subprocess, sys
     subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q',
-                           'pandas>=2.2,<4', 'reportlab>=4.4,<5',
+                           'pandas>=2.2,<3', 'reportlab>=4.4,<5',
                            'pypdf>=6.1,<7', 'pdfplumber>=0.11,<1', 'Pillow>=10,<13',
                            'pypdfium2>=4.30,<6'])
     ''', 'report-install'),
@@ -208,6 +209,89 @@ cells = [
     the PDFs. A missing figure does not mean a zero meteorological value.
     ''', 'report-manifest'),
 ]
+
+# Keep the original phase/map assembler available, while making the requested
+# peak + composite + verification casebook the default Run-all product.
+for item in cells:
+    if item['id']=='report-intro':
+        source=''.join(item['source'])
+        source=source.replace('# Notebook 39 · Saved ERA5 and WN2 figures by event',
+            '# Notebook 39 · Physical cases and saved Notebook 37 statistics\n\n'
+            '**Default:** section 7 joins peak physical figures, matching composites, group-level\n'
+            'rank/CRPSS context and individual CRPS/CDF pages for the exact saved verification\n'
+            'cohort. The original map-only product described below remains optional; its\n'
+            'build and preview are skipped by default. Run all cells in order.\n\n'
+            '## Optional legacy map comparison')
+        item['source']=source.splitlines(keepends=True)
+    if item['id']=='report-config':
+        source=''.join(item['source']).replace('START_UTC = None', "START_UTC = '2023-01-01'")
+        source += "\nBUILD_LEGACY_MAP_REPORT = False  # Optional older -12/peak/+12 map-only product.\n"
+        source += "VERIFICATION_RESULTS = DRIVE_ROOT/'weathernext2_ensemble_verification/lead_sets/days_1_3_5_7_8_9_10/catalog'\n"
+        source += "COMPOSITE_MANIFEST = DRIVE_ROOT/'composites/composite_figure_manifest.csv'\n"
+        source += "CONTEXT_PLACEMENT = 'per_event'  # Or 'once_per_category' for a much shorter casebook.\n"
+        item['source']=source.splitlines(keepends=True)
+    if item['id'] in ('report-build','report-preview'):
+        source=''.join(item['source'])
+        source="if BUILD_LEGACY_MAP_REPORT:\n"+textwrap.indent(source,'    ')+"else:\n    print('Legacy map-only report skipped. Continue to the integrated casebook below.')\n"
+        ast.parse(source);item['source']=source.splitlines(keepends=True)
+cells.extend([
+    cell('markdown','''
+    ## 7 - Physical cases, matching composites and Notebook 37 figures
+
+    This is the default integrated report. It uses **the exact events in Notebook
+    37's saved CDF index**, not every event in the full catalog. Each event has:
+    a) intact peak physical figures (including precipitation/satellite panels),
+    b) matching saved composites, c) the regional group statistics, and
+    d) that event's CRPS/CDF figures. All three regions are retained.
+
+    Group histograms/CRPSS summarize the common sample; they are not recalculated
+    from one event. Peak maps and onset-aligned statistical targets retain their
+    distinct timestamps. Set `CONTEXT_PLACEMENT='once_per_category'` to avoid
+    repeating the group pages for every case.
+
+    Run Notebook 37 section 9 first. Old three-lead results can be used by changing
+    `VERIFICATION_RESULTS` to the original `.../catalog` folder; they do not become
+    seven-lead results by being collected here. This notebook never downloads weather.
+    ''','integrated-title'),
+    cell('code',(PACKAGE/'research_casebook.py').read_text(),'integrated-helpers'),
+    cell('code','''
+    assessment_dir=VERIFICATION_RESULTS.parent/'review_downloads/assessment'
+    if not (assessment_dir/'collective_summary.pdf').is_file():
+        raise FileNotFoundError('Run Notebook 37 section 9 for this lead set first, or select its existing result folder.')
+    integrated=build_integrated_casebook(catalog,selected_figures,
+        {'summary_pdf':assessment_dir/'collective_summary.pdf'},
+        REPORT_DIR/'physical_and_statistics',
+        composite_manifest=COMPOSITE_MANIFEST,
+        selected_event_keys=events.event_key,
+        context_placement=CONTEXT_PLACEMENT,
+        required_physical_fields=(('divergence',925),('height',500)))
+    print('Integrated report:',integrated['pdf'])
+    print('Casebook:',integrated['events'],'events;',integrated['pages'],'pages')
+    print('Matching composite samples:',REPORT_DIR/'physical_and_statistics/expected_composite_samples.csv')
+    print('Additional rank/reliability/CRPS visualizations remain in Notebook 37 additional_diagnostics.pdf.')
+    DOWNLOAD_INTEGRATED_REPORT=False
+    if DOWNLOAD_INTEGRATED_REPORT:
+        from google.colab import files
+        files.download(str(integrated['pdf']))
+    ''','integrated-build'),
+    cell('markdown','''
+    ### Matching existing composite figures
+
+    `composite_figure_manifest.csv` needs `figure`, `event_group` (All, Vortex,
+    Non-vortex), and `sample_signature` or `sample_keys` (JSON list of exact
+    start|end|peak identities), plus optional `field` and `level_hpa`. Paths may
+    be relative to that manifest. Expected sample signatures are written by the
+    report. Verify the actual membership of an existing composite before assigning
+    its signature; a full-catalog composite is not automatically a 39-case composite.
+    Unverified/missing composites remain in `composite_audit.csv`.
+
+    Additional peak fields use the existing `figure_manifest.csv` contract above.
+    When a saved 500-hPa height/PV/wind export is added, rerun this notebook and
+    the casebook adds it without recalculating ERA5 or WN2. Notebook 35's original
+    six-panel image is kept intact here rather than cropping out precipitation
+    or satellite context. Missing fields are listed on each case's opening page.
+    ''','integrated-composite-contract'),
+])
 notebook = dict(cells=cells, metadata=dict(colab=dict(name='39_saved_event_figure_report.ipynb'),
     kernelspec=dict(display_name='Python 3', language='python', name='python3'),
     language_info=dict(name='python')), nbformat=4, nbformat_minor=5)

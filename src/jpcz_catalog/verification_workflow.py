@@ -4,14 +4,14 @@ import json
 from pathlib import Path
 import pandas as pd
 
-from .weathernext_atlas import FIELD_PRESETS, POLYGONS, LEAD_HOURS
+from .weathernext_atlas import FIELD_PRESETS, POLYGONS
 from .ensemble_verification import (
     run_ensemble_verification, atomic_json_file, export_verification, plot_rank_histograms,
     rank_histogram_counts, export_reliability, verification_subset,
     checkpoint_identity,
     export_continuous_scores,
     reliability_probabilities,
-    verification_regions, REGION_TAGS,
+    verification_regions, REGION_TAGS, LEAD_HOURS,
 )
 from .corp_reliability import export_corp_reliability
 
@@ -68,6 +68,8 @@ def load_saved_verification(destination, *, catalog=None, spec=None):
                 if column in catalog:frame[key]=frame.review_key.map(catalog.set_index('review_key')[column])
             if 'event_number' in catalog:
                 frame['event_number'] = frame.review_key.map(catalog.set_index('review_key').event_number)
+        if 'lead_hours' in frame:
+            frame=frame.loc[frame.lead_hours.isin(LEAD_HOURS)].copy()
         tables[name]=frame
     if catalog is not None:
         present=set(zip(tables['batch_status'].get('review_key',[]),tables['batch_status'].get('lead_hours',[])))
@@ -79,6 +81,15 @@ def load_saved_verification(destination, *, catalog=None, spec=None):
                         lead_hours=lead,lead_days=lead//24,era5_status='not_downloaded',wn2_status='not_downloaded',
                         era5_error='Saved-only mode: target/lead not yet retrieved.',wn2_error='Saved-only mode: target/lead not yet retrieved.'))
         if missing:tables['batch_status']=pd.concat([tables['batch_status'],pd.DataFrame(missing)],ignore_index=True)
+    ranks=tables['case_ranks']
+    if len(ranks):
+        regions=verification_regions(ranks)
+        expected={(region,lead) for region in regions for lead in LEAD_HOURS}
+        complete={key for key,frame in ranks.groupby('review_key')
+                  if not frame.duplicated(['polygon','lead_hours']).any()
+                  and set(zip(frame.polygon,frame.lead_hours))==expected}
+        ranks['in_common_sample']=ranks.review_key.isin(complete)
+    settings={**settings,'lead_hours':list(LEAD_HOURS)}
     return tables,settings
 
 

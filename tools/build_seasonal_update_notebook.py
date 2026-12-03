@@ -245,6 +245,26 @@ A different WeatherNext model is not substituted. Updating CSVs does not run Col
 in the background: rerun these stages when you want new figures.
 '''),
 ]
+station_source=(ROOT/'src/jpcz_catalog/jma_station_archive.py').read_text()
+station_helpers='\n\n'.join(ast.get_source_segment(station_source,node) for node in ast.parse(station_source).body
+    if isinstance(node,ast.FunctionDef) and node.name in ('_jma_atomic_csv','match_archived_stations'))
+for item in cells:
+    source=''.join(item.get('source',[]))
+    if item['cell_type']=='code' and source.startswith('# @title 6'):
+        source+='\n# Match saved station observations only; no JMA/network retrieval here.\nimport re\n'
+        source+=station_helpers+'\n'
+        source+='''
+station_root=DRIVE_ROOT/'jma_coastal_station_archive'
+if station_root.is_dir():
+    if 'event_number' not in current:
+        current['event_number']=range(1,len(current)+1)
+    station_matches=match_archived_stations(station_root,current,padding_hours=12)
+    print('Saved JMA station links refreshed:',station_root/'event_station_matches.csv')
+    display(station_matches)
+else:
+    print('No station archive yet. Notebook 40 starts daily collection; rerun this search after it is available.')
+'''
+        ast.parse(source);item['source']=source.splitlines(keepends=True)
 for index, item in enumerate(cells):
     item['id'] = f'jpcz-update-{index:02d}'
     if item['cell_type'] == 'code' and ''.join(item['source']).startswith('# @title 3'):

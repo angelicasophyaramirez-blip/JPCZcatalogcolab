@@ -107,22 +107,22 @@ def plot_event_crps(scores, review_key):
     regions=verification_regions(scores)
     fig, axes = plt.subplots(1, len(regions), figsize=(5.75*len(regions), 5.8))
     fig.subplots_adjust(left=.08, right=.98, top=.75, bottom=.34, wspace=.29)
-    fig.suptitle(f'Event {int(first.event_number)} · CRPS at 1, 5 and 10 days', y=.97, fontsize=16)
+    fig.suptitle(f'Event {int(first.event_number)} · CRPS by forecast lead', y=.97, fontsize=16)
     fig.text(.5, .89, f'{first.field_title} · verifying {time:%Y-%m-%d %H:%M} UTC', ha='center', fontsize=11)
     fig.text(.5, .84, 'One score per polygon and lead · all 64 WN2 members · lower is better', ha='center', fontsize=10)
     for ax, region in zip(axes, regions):
-        panel = frame.loc[frame.polygon.eq(region)].set_index('lead_days').reindex([1, 5, 10])
-        ax.plot([1, 5, 10], panel.crps, 'o-', color='#087f8c', label='WN2 CRPS')
+        panel = frame.loc[frame.polygon.eq(region)].set_index('lead_days').reindex([lead//24 for lead in LEAD_HOURS])
+        ax.plot([lead//24 for lead in LEAD_HOURS], panel.crps, 'o-', color='#087f8c', label='WN2 CRPS')
         rows = [['WN2 CRPS', *[f'{v:.3f}' for v in panel.crps]]]
         if 'reference_crps' in panel:
-            ax.plot([1, 5, 10], panel.reference_crps, 's--', color='#b56a19', label='Climatology CRPS')
+            ax.plot([lead//24 for lead in LEAD_HOURS], panel.reference_crps, 's--', color='#b56a19', label='Climatology CRPS')
             rows.extend([['Reference CRPS', *[f'{v:.3f}' for v in panel.reference_crps]],
                          ['Improvement', *[f'{v:+.3f}' for v in panel.crps_improvement]]])
         ax.set(title=region, xlabel='Forecast lead (days)', ylabel=f'CRPS ({first.units})',
-               xticks=[1, 5, 10], ylim=(0, None))
+               xticks=[lead//24 for lead in LEAD_HOURS], ylim=(0, None))
         ax.grid(alpha=.2); ax.spines[['top', 'right']].set_visible(False); ax.legend(fontsize=9)
-        table = ax.table(cellText=rows, colLabels=['Saved score', '1 day', '5 days', '10 days'],
-            colWidths=[.43, .19, .19, .19], cellLoc='center', bbox=[0, -.49, 1, .27])
+        table = ax.table(cellText=rows, colLabels=['Saved score', *[f'{lead//24} d' for lead in LEAD_HOURS]],
+            colWidths=[.35,*([.65/len(LEAD_HOURS)]*len(LEAD_HOURS))], cellLoc='center', bbox=[0, -.49, 1, .27])
         table.auto_set_font_size(False); table.set_fontsize(9)
         for (r, _), cell in table.get_celld().items():
             cell.set_edgecolor('#d8e1e8')
@@ -142,13 +142,13 @@ def plot_all_event_crps(scores):
     labels = [f'#{int(r.event_number)} · {pd.Timestamp(r.valid_time_utc):%Y-%m-%d}' for r in events.itertuples()]
     for ax, region in zip(axes, regions):
         values = scores.loc[scores.polygon.eq(region)].pivot(index='review_key', columns='lead_days', values='crps')
-        values = values.reindex(index=events.review_key, columns=[1, 5, 10])
+        values = values.reindex(index=events.review_key, columns=[lead//24 for lead in LEAD_HOURS])
         artist = ax.imshow(values, aspect='auto', vmin=0, vmax=maximum, cmap='YlGnBu', interpolation='nearest')
-        ax.set(xticks=[0, 1, 2], xticklabels=['1 day', '5 days', '10 days'], yticks=np.arange(n),
+        ax.set(xticks=list(range(len(LEAD_HOURS))), xticklabels=[f'{lead//24} d' for lead in LEAD_HOURS], yticks=np.arange(n),
                yticklabels=labels, title=region, xlabel='Forecast lead')
         ax.tick_params(axis='y', labelsize=8)
         for row in range(n):
-            for col in range(3):
+            for col in range(len(LEAD_HOURS)):
                 value = values.iloc[row, col]
                 ax.text(col, row, f'{value:.2f}', ha='center', va='center', fontsize=8,
                         color='white' if value > .55*maximum else '#182d3b')
@@ -268,16 +268,16 @@ def export_crpss_report(scores, reference_directory, destination, calculation_se
         panel = summary.loc[summary.polygon.eq(region)].sort_values('lead_days')
         ax.axhline(0, color='#45535e', linestyle='--', linewidth=1)
         ax.plot(panel.lead_days, panel.crpss_percent, 'o-', color='#087f8c')
-        ax.set(title=region, xticks=[1, 5, 10], xlabel='Forecast lead (days)', ylabel='CRPSS (%)')
+        ax.set(title=region, xticks=[lead//24 for lead in LEAD_HOURS], xlabel='Forecast lead (days)', ylabel='CRPSS (%)')
         ax.spines[['top', 'right']].set_visible(False); ax.grid(alpha=.2)
-        panel = panel.set_index('lead_days').reindex([1, 5, 10])
+        panel = panel.set_index('lead_days').reindex([lead//24 for lead in LEAD_HOURS])
         rows = [['Paired events', *[str(int(x)) for x in panel.cases]],
                 ['Reference targets', *[str(int(x)) for x in panel.reference_targets]],
                 ['Mean WN2 CRPS', *[f'{x:.3f}' for x in panel.mean_model_crps]],
                 ['Mean reference CRPS', *[f'{x:.3f}' for x in panel.mean_reference_crps]],
                 ['CRPSS (%)', *[f'{x:+.1f}' if np.isfinite(x) else 'undefined' for x in panel.crpss_percent]]]
-        table = ax.table(cellText=rows, colLabels=['Statistic', '1 day', '5 days', '10 days'],
-            colWidths=[.46, .18, .18, .18], cellLoc='center', bbox=[0, -.76, 1, .51])
+        table = ax.table(cellText=rows, colLabels=['Statistic', *[f'{lead//24} d' for lead in LEAD_HOURS]],
+            colWidths=[.38,*([.62/len(LEAD_HOURS)]*len(LEAD_HOURS))], cellLoc='center', bbox=[0, -.76, 1, .51])
         table.auto_set_font_size(False); table.set_fontsize(9)
         for (r, _), cell in table.get_celld().items():
             cell.set_edgecolor('#d8e1e8')

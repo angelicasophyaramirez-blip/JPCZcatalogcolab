@@ -8,12 +8,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .weathernext_atlas import vortex_classification, POLYGONS, LEAD_HOURS
+from .weathernext_atlas import vortex_classification, POLYGONS
 from .ensemble_verification import (
     verification_subset, rank_histogram_counts, continuous_ranked_scores,
     continuous_score_summary, reliability_probabilities, reliability_bin_counts,
     atomic_json_file,
-    verification_regions, REGION_TAGS,
+    verification_regions, REGION_TAGS, LEAD_HOURS,
 )
 
 EVENT_GROUPS = ('Vortex', 'Non-vortex', 'Unknown')
@@ -83,7 +83,7 @@ def group_rank_comparison(tables):
             rows.append(frame)
     frame = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame()
     regions = verification_regions(tables['case_ranks'])
-    fig, axes = plt.subplots(len(regions), 3, figsize=(14, 4.25*len(regions)), sharey=True, squeeze=False)
+    fig, axes = plt.subplots(len(regions), len(LEAD_HOURS), figsize=(4.7*len(LEAD_HOURS), 4.25*len(regions)), sharey=True, squeeze=False)
     fig.subplots_adjust(left=.07, right=.98, top=.79, bottom=.15, hspace=.46)
     for region_index, region in enumerate(regions):
         for lead_index, lead in enumerate(LEAD_HOURS):
@@ -135,16 +135,16 @@ def group_crps_comparison(tables):
         for group in EVENT_GROUPS[:2]:
             panel = summary.loc[summary.event_group.eq(group) & summary.polygon.eq(region)].sort_values('lead_days') if len(summary) else pd.DataFrame()
             if panel.empty:
-                table_rows.append([group, '0', '—', '—', '—'])
+                table_rows.append([group, '0', *(['—']*len(LEAD_HOURS))])
                 continue
             ax.plot(panel.lead_days, panel.mean_crps, 'o-', color=GROUP_COLORS[group], label=group)
             table_rows.append([group, str(int(panel.cases.iloc[0])), *[f'{x:.3f}' for x in panel.mean_crps]])
-        ax.set(title=region, xticks=[1, 5, 10], xlabel='Forecast lead (days)', ylabel='Mean case CRPS')
+        ax.set(title=region, xticks=[lead//24 for lead in LEAD_HOURS], xlabel='Forecast lead (days)', ylabel='Mean case CRPS')
         ax.grid(alpha=.2)
         if ax.lines:
             ax.legend()
-        table = table_ax.table(cellText=table_rows, colLabels=['Category', 'N', '1 day', '5 days', '10 days'],
-            cellLoc='center', colWidths=[.29, .11, .2, .2, .2],
+        table = table_ax.table(cellText=table_rows, colLabels=['Category', 'N', *[f'{lead//24} d' for lead in LEAD_HOURS]],
+            cellLoc='center', colWidths=[.29, .11, *([.60/len(LEAD_HOURS)]*len(LEAD_HOURS))],
             bbox=[0, 0, 1, 1] if len(regions)>2 else [0, -.65, 1, .40])
         table.auto_set_font_size(False); table.set_fontsize(9)
     title = scores.field_title.iloc[0] if len(scores) else 'Selected field'

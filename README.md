@@ -53,3 +53,12 @@ The repository now includes the core module structure needed to reproduce the fi
 For new winter events, start with [Notebook 38](notebooks/38_update_winter_catalog.ipynb),
 then refresh Notebooks 35–36 and rerun Notebook 37's rank and reliability stages.
 See [the detector version and seasonal update guide](docs/winter-catalog-updates.md).
+
+Notebook 37's current verification profile uses days **1, 3, 5, 7, 8, 9 and 10**,
+preserving the original three-lead exports and reusing their physical checkpoints.
+[Notebook 39](notebooks/39_saved_event_figure_report.ipynb) joins saved peak physical
+figures, matching composites, group statistics and individual CRPS/CDF pages.
+[Notebook 40](notebooks/40_jma_coastal_station_archive.ipynb) archives JMA coastal
+station observations; Notebook 38 matches saved observations to catalog updates.
+See [seven-lead case review](docs/seven-lead-case-review.md) and
+[station archive details](docs/jma-coastal-stations.md).

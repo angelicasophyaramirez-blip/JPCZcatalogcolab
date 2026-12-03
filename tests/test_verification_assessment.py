@@ -106,8 +106,9 @@ def test_notebook_collection_cell_runs_without_weather_setup(tmp_path):
     code=next(cell.source for cell in notebook.cells if cell.cell_type=='code' and cell.source.startswith('# @title 9'))
     code=code.replace("Path('/content/drive/MyDrive/JPCZcatalog_outputs/weathernext2_ensemble_verification/catalog')",f'Path({str(root)!r})')
     code=code.replace('DOWNLOAD_ZIP = True','DOWNLOAD_ZIP = False')
-    namespace={'__name__':'__main__'}
+    namespace={'__name__':'__main__','base_result_directory':root}
     exec(compile(code,'standalone_saved_assessment','exec'),namespace)
-    assert namespace['collection']['pdf_pages']==19  # 10 summary + 3 events x 3 regions.
+    assert namespace['collection']['pdf_pages']==10  # Main report contains the collective pages only.
+    assert namespace['collection']['additional_pages']==9  # Case CDFs are preserved separately.
     assert namespace['collection']['weather_retrieved'] is False
     assert 'archive' not in namespace and 'credentials' not in namespace

@@ -43,6 +43,7 @@ workflow = (PACKAGE/'verification_workflow.py').read_text()
 relative_imports=[ast.get_source_segment(workflow,node) for node in ast.parse(workflow).body
                   if isinstance(node,ast.ImportFrom) and node.level]
 for source in relative_imports:workflow=workflow.replace(source,'',1)
+verification += '\n\n'+(PACKAGE/'verification_leads.py').read_text()
 verification += '\n\n'+workflow
 comparison = (PACKAGE/'event_group_reports.py').read_text()
 for source in [ast.get_source_segment(comparison, node) for node in ast.parse(comparison).body
@@ -60,7 +61,7 @@ cells = [
     # Notebook 37 · WeatherNext 2 JPCZ ensemble verification
 
     Compare **vortex-associated versus non-vortex-associated JPCZ events**, using **all 64
-    WN2 members** and ERA5 at **1, 5, and 10 days**. Start with **925-hPa signed horizontal
+    WN2 members** and ERA5 at **1, 3, 5, 7, 8, 9, and 10 days**. Start with **925-hPa signed horizontal
     divergence**; negative values indicate convergence. The observed event categories come
     from Notebook 35's existing completed vortex screen; unchecked cases remain **Unknown**.
 
@@ -72,18 +73,19 @@ cells = [
     regions. Its new checkpoints and reports live in `with_combined_union/`; the
     existing two-region files are retained.
 
-    **Fast saved-only 8b:** run setup **1–3, through 3d**, then jump directly to **8b**.
-    Leave the defaults unchanged. It reopens the saved union scores and compatible
-    historical references from Drive. If the matching reference is complete, it
-    calculates CRPSS; otherwise it reports missing dates without requesting data.
-    **Skip sections 4–7 and 8a** for this shortcut. Run all also redraws many saved
-    figures, so it takes longer than the direct 8b shortcut.
-    Both union build switches and winter retrieval default to **False**. Missing
-    weather inputs are retrieved only after explicitly enabling the relevant build
-    switch. The selected event count comes from your catalog, not a fixed limit.
-    **Section 9** puts a collective assessment first in the PDF, followed by per-event
-    CRPS CDF diagrams and the saved figures. It also exports a ZIP of figures/tables.
-    It works after mounting Drive, without weather retrieval or the calculation cells.
+    **First seven-lead update:** run all cells in order. The default
+    `LOAD_SAVED_RESULTS_ONLY=False` resumes missing source values; it does not
+    discard completed 1/5/10-day checkpoints. New result tables are written under
+    `lead_sets/days_1_3_5_7_8_9_10/`, preserving the old three-lead report folder.
+    The union stage follows the same saved-only/resume setting. Historical
+    reference downloads and the independent winter schedule remain off.
+
+    **After retrieval:** set `LOAD_SAVED_RESULTS_ONLY=True` to redraw only saved
+    tables. To refresh CRPSS alone after a restart, run setup through 3d, then 8b.
+    Section 9 can run independently after mounting Drive. It writes a compact
+    primary PDF with ranks and CRPSS first; case CDF pages and other diagnostic
+    visualizations are preserved separately. Notebook 39 joins saved physical
+    peak figures, matching composites, group statistics and per-event CDFs.
 
     PV-source attribution (upper, interior, surface) remains in the separate piecewise-PV
     analysis described in the proposal. A vortex flag does not assign an upper-level
@@ -91,7 +93,7 @@ cells = [
     update does not require a new composite or a new dynamical classifier.
 
     **Catalog** mode processes all selected events. **Pilot** mode processes one event and
-    reports six ERA5 ranks. Each event contributes one rank per polygon and lead. Synced Drive
+    reports one ERA5 rank per region and configured lead. Each event contributes one rank per polygon and lead. Synced Drive
     checkpoints allow each completed ERA5 target and forecast lead to be reused after a
     runtime disconnect.
 
@@ -171,7 +173,8 @@ cells = [
     STUDY_START_UTC = '2023-01-01'  # @param {type:"date"}
     STUDY_END_UTC = ''  # @param {type:"string"} # Optional exclusive UTC date.
     ALLOW_ERA5T = True  # Use and label preliminary references; refresh them on every rerun.
-    LOAD_SAVED_RESULTS_ONLY = True  # Default for existing runs: saved CSVs only. Set False to retrieve a new field/event.
+    VERIFY_LEAD_DAYS = [1, 3, 5, 7, 8, 9, 10]
+    LOAD_SAVED_RESULTS_ONLY = False  # Resume only missing inputs for the new leads. True = saved tables only.
     VERIFY_FIELDS = [
         {'field':'divergence', 'level':925, 'threshold':-2.0, 'direction':'less'},
         # {'field':'ertel_pv', 'level':500, 'threshold':None, 'direction':'greater'},
@@ -212,7 +215,12 @@ cells = [
     else:
         selected = catalog
         result_directory = OUTPUT_DIR / 'catalog'
+    LEAD_HOURS = configure_verification_leads(VERIFY_LEAD_DAYS, namespace=globals())
+    legacy_result_directory = result_directory
+    lead_set_name = 'days_' + '_'.join(map(str, VERIFY_LEAD_DAYS))
+    result_directory = OUTPUT_DIR/'lead_sets'/lead_set_name/result_directory.name
     base_result_directory = result_directory
+    print('Lead days:', VERIFY_LEAD_DAYS, '| original reports preserved at:', legacy_result_directory)
     archive = GoogleCloudArchive(credentials, PROJECT_ID or detected_project or '',
                                  overrides=RUN_OVERRIDES, lazy_indexing=True,
                                  input_cache_dir=DRIVE_ROOT / 'wn2_shared_inputs')
@@ -251,8 +259,8 @@ cells = [
     convergent end. The exact out-of-range flags are recorded separately from the rank.
 
     The batch status records missing or failed inputs. Rerunning retries those inputs and
-    reuses completed checkpoints. Cases with ERA5 and all three forecast leads contribute
-    to the six histograms so that the lead comparison uses the same events.
+    reuses completed checkpoints. Cases with ERA5 and all configured forecast leads contribute
+    to the matched histograms so that the lead comparison uses the same events.
 
     After a runtime restart, run sections 1–3 again before section 4. Wait for the
     confirmations from both helper cells, 3b and 3c, and the catalog preview in 3d.
@@ -353,14 +361,14 @@ cells = [
     ## 5b · Every event's CRPS, from saved scores
 
     CRPS is calculated **per event, polygon and lead**, using all 64 members. One event
-    contributes six scores: two polygons × three leads. Section 5's boxes summarize all
+    contributes one score per polygon and configured lead (14 for two regions and seven leads). Section 5's boxes summarize all
     event scores; the orange line is their median, and the teal line is their mean.
     Those boxes are neither ensemble spread nor confidence intervals on the mean.
 
     This cell reads `crps_cases.csv`, labels every event in an overview, and saves a
     separate PNG/PDF/CSV for each event plus **one combined PDF with one event per page**.
-    `one_row_per_event.csv` and `all_event_scores.xlsx` put all six CRPS values on one row.
-    A single-event figure uses six saved scores, without an across-event boxplot.
+    `one_row_per_event.csv` and `all_event_scores.xlsx` put the configured lead/region CRPS values on one row.
+    A single-event figure uses its saved scores, without an across-event boxplot.
     No weather fields or member-level CRPS are recalculated. Repeated runs reuse each
     unchanged event figure. All exports stay in each field's `case_scores/` folder.
     """),
@@ -577,7 +585,7 @@ cells = [
     November–February; choose 6 or 12 hours for a denser schedule. Do not select only dates
     with catalog events or select dates according to forecast probabilities.
 
-    This can require substantial WN2 reads: every target uses all members at three leads.
+    This can require substantial WN2 reads: every target uses all members at all configured leads.
     The preview is free of field downloads; set RUN_SCHEDULED_RELIABILITY to True to retrieve.
     It shares compact wind-derived checkpoints with the catalog run, but saves its own
     probabilities, counts, settings, and status table. Its sample contains no event-derived
@@ -586,7 +594,7 @@ cells = [
     To extend, rerun this cell with the same start and later end. Failed dates retry;
     completed WN2 targets/leads reuse their checkpoints. ERA5T targets refresh until final.
     A November 19 target requests initializations on November 18, 14, and 9 at the same UTC
-    hour for the 1-, 5-, and 10-day leads. Exact WN2 availability is checked on each request;
+    hour for every configured lead. Exact WN2 availability is checked on each request;
     the workflow never substitutes a later run or another model.
     """),
     cell("code", """
@@ -648,9 +656,10 @@ cells = [
     displacement within the union. A smaller CRPS is not automatically a better
     coastal forecast; compare it alongside both original regions.
 
-    **Saved-only default:** the build flag is False and the event limit is None.
-    This reopens all saved selected events without retrieving missing weather inputs.
-    For new calculations only, explicitly set `BUILD_COMBINED_UNION = True`.
+    This stage follows `LOAD_SAVED_RESULTS_ONLY`: False resumes missing forecast
+    inputs, while True reopens saved union tables without weather requests. The
+    event limit is None, so all selected cases are considered; completed checkpoints
+    are reused.
 
     The original two-region scalar means cannot reconstruct the union. This stage
     reuses matching regional WN2 input caches; only missing source inputs are read.
@@ -666,7 +675,9 @@ cells = [
     cell('code', '''
     # @title 8a · Preview, calculate, or reopen the combined-area comparison
     import matplotlib.pyplot as plt
-    BUILD_COMBINED_UNION = False  # Saved-only default: no weather jobs. True explicitly retrieves missing union inputs.
+    BUILD_COMBINED_UNION = False  # Saved-only previews stay read-only.
+    if not globals().get('LOAD_SAVED_RESULTS_ONLY', True):
+        BUILD_COMBINED_UNION = True  # Resume only the explicitly requested missing leads.
     COMBINED_EVENT_LIMIT = None  # All selected events; completed checkpoints resume. Use 2 for a small trial.
     COMBINED_PROBABILITY_BINS = 5
     if any(name not in globals() for name in ('selected', 'archive', 'VERIFY_FIELDS', 'base_result_directory')):
@@ -791,14 +802,15 @@ cells = [
     AUC is unavailable when only one outcome class is present. Reliability and ROC
     describe the saved divergence-threshold crossings among selected JPCZ cases.
 
-    Then each event/region gets a page with three lead times: the **64-member
+    A separate event/region PDF shows the configured lead times, wrapping them into rows: the **64-member
     empirical CDF**, **ERA5 step CDF**, and the **squared CDF-gap integral** equal to
     CRPS. Ordinary CDF-gap area is not labelled CRPS. Saved reference case scores
     are shown where available. Unchanged event pages are reused on later runs.
 
     This uses saved scalar CSVs only. It derives summary statistics/CDF illustrations,
     and collects existing original/union plots, including any saved CORP views.
-    It makes one **bookmarked PDF**, plus a **ZIP of PNG/PDF/CSV/Excel/settings**
+    It makes a **primary bookmarked PDF**, a separate **additional diagnostics PDF**,
+    a separate event CDF PDF, and a **ZIP of PNG/PDF/CSV/Excel/settings**
     and page indexes. **No ERA5/WN2 data are retrieved or weather fields recalculated.**
     If 8b has not finished, its missing figures are simply absent; rerun this cell
     after 8b finishes to update the collection. The index records unreadable PDFs.
@@ -818,11 +830,11 @@ cells = [
          + (PACKAGE/'verification_collection.py').read_text() + '\n' + textwrap.dedent('''
     from IPython.display import display
     import ipywidgets as widgets
-    SAVED_RESULTS = Path('/content/drive/MyDrive/JPCZcatalog_outputs/weathernext2_ensemble_verification/catalog')
+    SAVED_RESULTS = globals().get('base_result_directory', Path('/content/drive/MyDrive/JPCZcatalog_outputs/weathernext2_ensemble_verification/lead_sets/days_1_3_5_7_8_9_10/catalog'))
     COLLECTION_DIR = SAVED_RESULTS.parent/'review_downloads'
     INCLUDE_EVENT_SCORE_PAGES = False
     BUILD_COLLECTIVE_ASSESSMENT = True
-    INCLUDE_EVENT_CDF_PAGES = True  # 1 page per event and region; 3 leads per page.
+    INCLUDE_EVENT_CDF_PAGES = True  # Separate CDF PDF; seven leads wrap into readable rows.
     DOWNLOAD_ZIP = True  # Download the collection; False keeps the files in Drive only.
     if not SAVED_RESULTS.is_dir():
         from google.colab import drive
@@ -830,17 +842,17 @@ cells = [
     assessment = None
     if BUILD_COLLECTIVE_ASSESSMENT:
         assessment = export_saved_assessment(SAVED_RESULTS, COLLECTION_DIR/'assessment',
-            include_case_cdfs=INCLUDE_EVENT_CDF_PAGES)
+            include_case_cdfs=INCLUDE_EVENT_CDF_PAGES, prioritize_continuous=True)
         print('Collective summary pages:', assessment['metadata']['summary_pages'],
               '| case CDF pages:', assessment['metadata']['case_cdf_pages'])
         print('Summary first page:', assessment['summary_pdf'])
     collection = collect_saved_verification(SAVED_RESULTS, COLLECTION_DIR,
-        include_event_pages=INCLUDE_EVENT_SCORE_PAGES, assessment=assessment)
+        include_event_pages=INCLUDE_EVENT_SCORE_PAGES, assessment=assessment, separate_extras=True)
     print('Saved files:', collection['saved_files'], '| combined PDF pages:', collection['pdf_pages'],
           '| unreadable PDFs:', collection['pdf_errors'])
     print('Drive folder:', COLLECTION_DIR)
     print('No weather retrieval. New diagnostics and CDF illustrations use saved scalar values only.')
-    for key in ('pdf', 'zip', 'index'):
+    for key in ('pdf', 'additional_pdf', 'zip', 'index'):
         if collection[key] is not None:
             print(key.upper()+':', collection[key])
     download_output = widgets.Output()
@@ -850,7 +862,9 @@ cells = [
             print('Downloading existing file:', Path(path).name)
             files.download(str(path))
     download_buttons = []
-    for label, path in [('Download full PDF', collection['pdf']),
+    for label, path in [('Download primary PDF', collection['pdf']),
+                        ('Download extra diagnostics', collection['additional_pdf']),
+                        ('Download event CRPS/CDF', COLLECTION_DIR/'assessment/event_crps_cdfs.pdf'),
                         ('Download summary PDF', COLLECTION_DIR/'assessment/collective_summary.pdf'),
                         ('Download all files (ZIP)', collection['zip'])]:
         if path is not None and Path(path).is_file():
@@ -867,11 +881,13 @@ cells = [
     # @title 9a · Download an existing report only (no rebuilding)
     from pathlib import Path
     from google.colab import drive, files
-    REPORT = 'Full PDF' # @param ['Full PDF', 'Summary PDF', 'All files ZIP']
-    report_folder = Path('/content/drive/MyDrive/JPCZcatalog_outputs/weathernext2_ensemble_verification/review_downloads')
+    REPORT = 'Primary PDF' # @param ['Primary PDF', 'Additional diagnostics', 'Event CRPS/CDF PDF', 'Summary PDF', 'All files ZIP']
+    report_folder = Path('/content/drive/MyDrive/JPCZcatalog_outputs/weathernext2_ensemble_verification/lead_sets/days_1_3_5_7_8_9_10/review_downloads')
     if not Path('/content/drive/MyDrive').is_dir():
         drive.mount('/content/drive')
-    report_names = {'Full PDF': 'notebook37_saved_figures.pdf',
+    report_names = {'Primary PDF': 'notebook37_saved_figures.pdf',
+                    'Additional diagnostics': 'notebook37_additional_diagnostics.pdf',
+                    'Event CRPS/CDF PDF': 'assessment/event_crps_cdfs.pdf',
                     'Summary PDF': 'assessment/collective_summary.pdf',
                     'All files ZIP': 'notebook37_saved_figures_and_tables.zip'}
     report = report_folder/report_names[REPORT]

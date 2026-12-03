@@ -1,0 +1,64 @@
+"""Saved-only event assembly, cohort-safe composites and new-field refresh."""
+from pathlib import Path
+import sys
+
+import pandas as pd
+from pypdf import PdfReader
+from reportlab.pdfgen.canvas import Canvas
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
+from jpcz_catalog.research_casebook import build_integrated_casebook,cohort_signature
+
+
+def pdf(path,text):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    c=Canvas(str(path));c.drawString(40,700,text);c.save()
+
+
+def test_casebook_keeps_peak_timing_and_group_context_distinct_and_refreshes(tmp_path):
+    catalog=pd.DataFrame([dict(event_number=242,event_start='2023-01-23T19:00Z',
+        event_end='2023-01-24T08:00Z',event_peak='2023-01-24T02:00Z')])
+    key='2023-01-23T19:00:00|2023-01-24T08:00:00|2023-01-24T02:00:00'
+    assessment=tmp_path/'assessment';assessment.mkdir()
+    pdf(assessment/'collective_summary.pdf','Synthetic group context - not an individual-case statistic')
+    pd.DataFrame([dict(page=1,title='divergence 925 hPa | Coastal wedge | 5 days')]).to_csv(assessment/'summary_page_index.csv',index=False)
+    pdf(assessment/'case.pdf','Synthetic individual CDF at onset-aligned target')
+    pd.DataFrame([dict(review_key=key,event_number=242,event_group='Vortex',field='divergence',
+        pressure_hpa=925,polygon='Coastal wedge',pdf=str(assessment/'case.pdf'))]).to_csv(assessment/'event_cdf_page_index.csv',index=False)
+    peak=tmp_path/'peak.pdf';pdf(peak,'Physical cloud precipitation and divergence - catalog peak')
+    assets=pd.DataFrame([dict(event_key=key,source='ERA5',offset_hours=0,field='divergence',level_hpa=925,
+        valid_time='2023-01-24T02:00Z',figure=str(peak))])
+    composite=tmp_path/'composite.pdf';pdf(composite,'Synthetic matching composite')
+    manifest=tmp_path/'composites.csv'
+    pd.DataFrame([dict(figure=str(composite),event_group='Vortex',sample_signature=cohort_signature([key]),field='height')]).to_csv(manifest,index=False)
+    out=tmp_path/'report'
+    result=build_integrated_casebook(catalog,assets,{'summary_pdf':assessment/'collective_summary.pdf'},out,
+        composite_manifest=manifest,progress=lambda _:None)
+    text='\n'.join(p.extract_text() for p in PdfReader(result['pdf']).pages)
+    assert 'Physical cloud precipitation' in text and 'Synthetic matching composite' in text
+    assert 'NOT recalculated' in text and 'onset-aligned' in text
+    assert 'height at 500 hPa' in text
+    first_pages=result['pages']
+    build_integrated_casebook(catalog,assets,{'summary_pdf':assessment/'collective_summary.pdf'},out,
+        composite_manifest=manifest,progress=lambda _:None)
+    assert pd.read_csv(out/'casebook_event_index.csv').status.eq('cached').all()
+    height=tmp_path/'height.pdf';pdf(height,'Added saved 500 hPa height')
+    extra=assets.iloc[0].copy();extra['field']='height';extra['level_hpa']=500;extra['figure']=str(height)
+    changed=build_integrated_casebook(catalog,pd.concat([assets,pd.DataFrame([extra])]),
+        {'summary_pdf':assessment/'collective_summary.pdf'},out,composite_manifest=manifest,progress=lambda _:None)
+    assert changed['pages']==first_pages+1
+    assert pd.read_csv(out/'casebook_event_index.csv').missing_physical_fields.fillna('').eq('').all()
+    pd.DataFrame([dict(figure=str(composite),event_group='Vortex',sample_signature='wrong population')]).to_csv(manifest,index=False)
+    build_integrated_casebook(catalog,assets,{'summary_pdf':assessment/'collective_summary.pdf'},out,
+        composite_manifest=manifest,progress=lambda _:None)
+    assert pd.read_csv(out/'composite_audit.csv').status.eq('sample_unverified_or_missing').all()
+    second=dict(event_number=243,event_start='2023-01-25T19:00Z',event_end='2023-01-26T08:00Z',event_peak='2023-01-26T02:00Z')
+    key2='2023-01-25T19:00:00|2023-01-26T08:00:00|2023-01-26T02:00:00'
+    cdf_index=pd.read_csv(assessment/'event_cdf_page_index.csv')
+    extra=cdf_index.iloc[0].copy();extra['review_key']=key2;extra['event_number']=243;extra['event_group']='Non-vortex'
+    pd.concat([cdf_index,pd.DataFrame([extra])]).to_csv(assessment/'event_cdf_page_index.csv',index=False)
+    limited=build_integrated_casebook(pd.concat([catalog,pd.DataFrame([second])]),assets,
+        {'summary_pdf':assessment/'collective_summary.pdf'},out,selected_event_keys=[key],progress=lambda _:None)
+    assert limited['events']==1 and limited['verification_cohort_events']==2
+    expected=pd.read_csv(out/'expected_composite_samples.csv')
+    assert expected.loc[expected.event_group.eq('All'),'cases'].iloc[0]==2
