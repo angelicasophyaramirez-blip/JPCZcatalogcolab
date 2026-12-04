@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 from urllib.request import urlopen
+from urllib.error import HTTPError
 import zipfile
 
 FORECAST_WORKER_SHA256 = ''
@@ -34,7 +35,12 @@ def prepare_forecast_worker(digest, url, archive_path=None):
     if archive_path is not None:payload=Path(archive_path).read_bytes()
     elif archive.exists():payload=archive.read_bytes()
     else:
-        with urlopen(url,timeout=60) as response:payload=response.read()
+        try:
+            with urlopen(url,timeout=60) as response:payload=response.read()
+        except HTTPError as error:
+            raise RuntimeError(f'Notebook helper bundle could not be downloaded (HTTP {error.code}): {url}. '
+                               'This is a notebook deployment error, not evidence that WN2 forecasts are missing. '
+                               'Completed Drive checkpoints remain reusable.') from error
     if hashlib.sha256(payload).hexdigest()!=digest:
         raise RuntimeError('Forecast worker checksum mismatch. Reload the updated notebook.')
     archive.write_bytes(payload)
@@ -50,6 +56,10 @@ def prepare_forecast_worker(digest, url, archive_path=None):
 def make_forecast_job_runner(archive, *, archive_path=None, digest=None, url=None, timeout=1200):
     """Jobs return compact metadata/scalars; weather arrays stay in their child process."""
     worker=None
+    def prepare():
+        nonlocal worker
+        if worker is None:
+            worker=prepare_forecast_worker(digest or FORECAST_WORKER_SHA256,url or FORECAST_WORKER_URL,archive_path)
     def run(kind,payload):
         nonlocal worker
         if kind=='forecast':
@@ -66,7 +76,7 @@ def make_forecast_job_runner(archive, *, archive_path=None, digest=None, url=Non
             first['values']={region:[value for part in parts for value in part['values'][region]] for region in first['values']}
             return first
         if worker is None:
-            worker=prepare_forecast_worker(digest or FORECAST_WORKER_SHA256,url or FORECAST_WORKER_URL,archive_path)
+            prepare()
         credentials=archive.storage_options['token']
         expiry=getattr(credentials,'expiry',None)
         expiring=False
@@ -110,4 +120,5 @@ def make_forecast_job_runner(archive, *, archive_path=None, digest=None, url=Non
                     except subprocess.TimeoutExpired:process.kill();process.wait()
                 for stream in (process.stdin,process.stdout):
                     if stream and not stream.closed:stream.close()
+    run.prepare=prepare
     return run

@@ -246,6 +246,8 @@ def run_ensemble_verification(catalog, archive, output_dir, *, era5_reader=open_
                               include_union=False):
     """Checkpoint one ERA5 target and each WN2 run/lead independently."""
     spec = spec or DIVERGENCE_SPEC
+    if job_runner is not None and callable(getattr(job_runner,'prepare',None)):
+        job_runner.prepare()  # Fail once on helper deployment errors, before labelling weather inputs unavailable.
     identity = checkpoint_identity(archive, spec, include_union=include_union)
     regions = verification_regions(include_union=include_union)
     region_options = {'include_union': True} if include_union else {}
