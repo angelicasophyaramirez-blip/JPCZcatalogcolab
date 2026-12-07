@@ -96,18 +96,26 @@ Drive and reopening existing reports without rebuilding them.
    association and export the missing phases. Keep `BATCH_RETRY_INCOMPLETE=False`
    for the initial extension. A later explicit pass with it True retries old gaps;
    archive coverage is not assumed to have improved until the source succeeds.
-3. Notebook 36's batch now selects divergence at 925 hPa and **height** at 500 hPa
+3. Run Notebook 41 for additional ERA5 spatial maps, defaulting to 500-hPa
+   geopotential height for the current 2023-onward catalog. It checks final saved
+   figures and verified regional grids before retrieving missing fields. It also
+   exports an explicitly labelled ERA5 map at the WN2 verification target; this
+   does not replace the separate peak map. Each field/time runs in a fresh process,
+   persists its compact grid/figures/metadata and exits. The manifest is inside
+   Notebook 39's standard ERA5 root. Unknown/anomaly/scalar caches are not guessed
+   into spatial reference fields. ERA5T revisions are checked before cache reuse.
+4. Notebook 36's batch now selects divergence at 925 hPa and **height** at 500 hPa
    in metres (not native geopotential in m2/s2). Validate a pilot member before
    enabling its batch. It retains the selected member and its original 1/5/10-day
    map leads; this does not create seven-lead, 64-member maps.
-4. Refresh Notebook 37 in Catalog mode with an open study end and
+5. Refresh Notebook 37 in Catalog mode with an open study end and
    `LOAD_SAVED_RESULTS_ONLY=False` to resume missing inputs for new events.
    Union stages remain off; then regenerate section 9. The sample count can change.
    Height maps alone do not require height verification. To evaluate height too,
    uncomment its `VERIFY_FIELDS` entry (`threshold=None`); this needs actual
    forecast/ERA5 pairs and a matching reference for height CRPSS. Reference
    retrieval remains off by default and unavailable scores stay unavailable.
-5. Run Notebook 39 to collect the refreshed saved outputs into the two books.
+6. Run Notebook 39 to collect the refreshed saved outputs into the two books.
 
 `figure_manifest.csv` adds existing height, geopotential, PV or wind figures when
 they are exported. This collector does not derive absent fields. A missing

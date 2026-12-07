@@ -17,7 +17,7 @@ LEADS = (24, 120, 240)
 SUPPORTED_SAVED_FORECAST_LEADS = (24, 72, 120, 168, 192, 216, 240)
 ASSET_COLUMNS = ['event_key', 'event_number', *DATES, 'source', 'field', 'level_hpa',
                  'domain', 'definition', 'units', 'offset_hours', 'lead_hours', 'member',
-                 'valid_time', 'init_time', 'status', 'figure', 'kind', 'metadata_file']
+                 'valid_time', 'init_time', 'time_role', 'status', 'figure', 'kind', 'metadata_file']
 FIELD_NAMES = {'divergence': 'Horizontal divergence', 'ertel_pv': 'Ertel potential vorticity',
                'height': 'Geopotential height', 'geopotential': 'Geopotential',
                'winds': 'Wind speed / vectors', 'u': 'Zonal wind', 'v': 'Meridional wind',
@@ -89,6 +89,14 @@ def _validate_timing(row):
         raise ValueError('A saved figure needs its actual UTC valid_time.')
     if row['source'] == 'ERA5':
         offset = _number(row.get('offset_hours'))
+        if row.get('time_role')=='verification_target':
+            start=pd.to_datetime(row['event_start'],utc=True)
+            candidates=pd.date_range(start.normalize(),periods=4,freq='6h')
+            expected=min(candidates,key=lambda target:(abs(target-start),target))
+            if valid!=expected:raise ValueError('ERA5 verification-target map does not match the WN2 onset target.')
+            if offset is None or valid!=pd.to_datetime(row['event_peak'],utc=True)+pd.Timedelta(hours=offset):
+                raise ValueError('ERA5 matched-target offset is inconsistent with its actual time.')
+            return
         if offset not in PHASES:
             raise ValueError('ERA5 offset_hours must be -12, 0 or 12.')
         expected = pd.to_datetime(row['event_peak'], utc=True) + pd.Timedelta(hours=offset)
@@ -259,13 +267,15 @@ def prepare_report_inventory(catalog, assets, *, start=None, end=None, fields=No
         allowed = {(str(field), _number(level)) for field, level in fields}
         selected = selected.loc[[ (str(r.field), _number(r.level_hpa)) in allowed for r in selected.itertuples() ]]
     selected['catalog_event_number'] = selected.event_key.map(events.set_index('event_key').event_number)
+    if 'time_role' not in selected:selected['time_role']=''
+    selected['time_role']=selected.time_role.map(_text)
     for column in ('domain', 'definition', 'member'):
         selected[column] = selected[column].map(_domain if column == 'domain' else _text)
     for column in ('valid_time', 'init_time'):
         selected[column] = selected[column].map(lambda value: pd.to_datetime(value, utc=True).isoformat() if _text(value) else '')
     # Latest valid file wins only within the same physical/timing/member selection.
     keys = ['event_key', 'source', 'field', 'level_hpa', 'domain', 'definition',
-            'offset_hours', 'lead_hours', 'member', 'valid_time', 'init_time']
+            'offset_hours', 'lead_hours', 'member', 'valid_time', 'init_time', 'time_role']
     if len(selected):
         for row in selected.to_dict('records'):
             _validate_timing(row)

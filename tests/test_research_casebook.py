@@ -77,6 +77,13 @@ def test_integrated_adds_saved_wn2_fields_and_refreshes_without_fake_statistics(
     assert index.wn2_maps.iloc[0]==3 and index.status.iloc[0]=='built'
     assert index.missing_wn2_fields.isna().all()
     assert len(pd.read_csv(args[3]/'wn2_figure_audit.csv'))==3
+    matched=tmp_path/'matched_height.pdf';pdf(matched,'MATCHED ERA5 HEIGHT 500 AT WN2 TIME')
+    matched_row={**extra,'source':'ERA5','offset_hours':-8,'time_role':'verification_target','figure':str(matched)}
+    with_reference=pd.concat([expanded,pd.DataFrame([matched_row])],ignore_index=True)
+    referenced=build_integrated_casebook(args[0],with_reference,args[2],args[3],**kwargs)
+    assert 'MATCHED ERA5 HEIGHT 500 AT WN2 TIME' in '\n'.join(page.extract_text() for page in PdfReader(referenced['pdf']).pages)
+    build_integrated_casebook(args[0],expanded,args[2],args[3],**kwargs)
+    assert pd.read_csv(args[3]/'casebook_event_index.csv').status.eq('built').all()
     build_integrated_casebook(args[0],expanded,args[2],args[3],**kwargs)
     assert pd.read_csv(args[3]/'casebook_event_index.csv').status.eq('cached').all()
     filtered=build_integrated_casebook(args[0],expanded,args[2],args[3],wn2_fields=[('divergence',925)],**kwargs)

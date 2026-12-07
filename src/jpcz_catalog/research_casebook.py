@@ -216,8 +216,10 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
     audit=[];index=[];category_context=set()
     for event in events.to_dict('records'):
         key=event['canonical_key'];number=int(event['event_number']);group=event['event_group']
+        roles=data.get('time_role',pd.Series('',index=data.index))
         physical=data.loc[data.canonical_key.eq(key)&data.source.eq('ERA5')
-                          &pd.to_numeric(data.offset_hours,errors='coerce').eq(0)].copy() if len(data) else data
+                          &(pd.to_numeric(data.offset_hours,errors='coerce').eq(0)
+                            |roles.eq('verification_target'))].copy() if len(data) else data
         if len(physical):
             physical=physical.drop_duplicates('figure').sort_values(['field','level_hpa'])
             for row in physical.to_dict('records'):
@@ -301,8 +303,13 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
                 peak=pd.Timestamp(event['event_peak']);valid=pd.Timestamp(row['valid_time'])
                 peak=peak.tz_localize('UTC') if peak.tzinfo is None else peak.tz_convert('UTC')
                 valid=valid.tz_localize('UTC') if valid.tzinfo is None else valid.tz_convert('UTC')
-                if valid!=peak:raise ValueError('A physical peak asset has a different valid time. Fix its manifest.')
-                _append_saved_asset(writer,row['figure'],f"a) Peak physical | {row['field']} {row['level_hpa']} hPa | {row['valid_time']}")
+                matched=row.get('time_role')=='verification_target'
+                if matched:
+                    if times and valid not in set(pd.to_datetime(times,utc=True)):
+                        raise ValueError('ERA5 matched-target map differs from its verification target.')
+                elif valid!=peak:raise ValueError('A physical peak asset has a different valid time. Fix its manifest.')
+                label='Matched ERA5 reference' if matched else 'Peak physical'
+                _append_saved_asset(writer,row['figure'],f"a) {label} | {row['field']} {row['level_hpa']} hPa | {row['valid_time']}")
             for row in forecast_records:
                 valid=pd.to_datetime(row['valid_time'],utc=True);init=pd.to_datetime(row['init_time'],utc=True)
                 if init+pd.Timedelta(hours=float(row['lead_hours']))!=valid:

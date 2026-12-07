@@ -180,7 +180,10 @@ cells = [
 
     Notebook 36 already has multiple field/level exporters. Notebook 35 currently
     exports the fixed 925-hPa diagnostic overview; other fields need their own
-    upstream figure exporter. This report does not calculate them from caches.
+    upstream figure exporter. **Notebook 41** supplies additional ERA5 maps from
+    compatible caches or missing public-ERA5 inputs. This report does not calculate
+    them from caches. Explicit `time_role=verification_target` rows identify an
+    ERA5 map at the exact WN2 onset target; their offsets are not labelled as peak.
 
     A new exporter can place a **figure_manifest.csv** anywhere under the ERA5 or
     WN2 figure root (or add it to `EXTRA_MANIFESTS`). Write one row per standalone
@@ -194,6 +197,7 @@ cells = [
     | field, level_hpa | e.g. ertel_pv, 500; height, 500; winds, 925; onshore, 925 |
     | figure | Single-page PDF or PNG; absolute path or path relative to this CSV |
     | offset_hours | ERA5: -12, 0, or 12, relative to peak |
+    | time_role | ERA5 matched-target maps: verification_target, with actual signed offset_hours and the exact onset-aligned target |
     | lead_hours, member | WN2: 24, 120, or 240; exact member/ensemble-summary label |
     | valid_time, init_time | Actual UTC times; init_time for WN2 |
     | units, domain, definition, status | Preserve scale/domain, averaging/derivation definition and missing-data status |
@@ -234,7 +238,8 @@ for item in cells:
         are requested map checks. Missing maps/fields are listed, never calculated here.
 
         **Refresh workflow:** 38 extends the detector catalog; 35 screens and exports
-        new/changed cases; 36 exports selected forecast fields; 37 refreshes ensemble
+        new/changed cases; 41 exports missing additional ERA5 field maps using saved
+        grids first; 36 exports selected forecast fields; 37 refreshes ensemble
         verification and section 9; 39 rebuilds these two PDFs. Existing inputs and
         figures are reused. To retry old IMERG gaps, explicitly enable Notebook 35's
         incomplete-data retry pass; this collector does not retrieve precipitation.
