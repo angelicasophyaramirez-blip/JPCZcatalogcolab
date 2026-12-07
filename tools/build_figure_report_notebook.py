@@ -228,6 +228,7 @@ for item in cells:
         source += "\nBUILD_LEGACY_MAP_REPORT = False  # Optional older -12/peak/+12 map-only product.\n"
         source += "VERIFICATION_RESULTS = DRIVE_ROOT/'weathernext2_ensemble_verification/lead_sets/days_1_3_5_7_8_9_10/catalog'\n"
         source += "COMPOSITE_MANIFEST = DRIVE_ROOT/'composites/composite_figure_manifest.csv'\n"
+        source += "INCLUDE_COMBINED_UNION = False  # Exclude saved union statistics/CDFs; never retrieve or calculate union data here.\n"
         source += "CONTEXT_PLACEMENT = 'per_event'  # Or 'once_per_category' for a much shorter casebook.\n"
         item['source']=source.splitlines(keepends=True)
     if item['id'] in ('report-build','report-preview'):
@@ -242,7 +243,11 @@ cells.extend([
     37's saved CDF index**, not every event in the full catalog. Each event has:
     a) intact peak physical figures (including precipitation/satellite panels),
     b) matching saved composites, c) the regional group statistics, and
-    d) that event's CRPS/CDF figures. All three regions are retained.
+    d) that event's CRPS/CDF figures. **Combined union is off by default**;
+    JPCZ polygon and Coastal wedge remain included. The switch only controls
+    saved report pages: this notebook never retrieves spatial data or calculates
+    weather fields, including union means. Notebook 37's optional union stages
+    also default off. Previously saved union results are preserved.
 
     Group histograms/CRPSS summarize the common sample; they are not recalculated
     from one event. Peak maps and onset-aligned statistical targets retain their
@@ -263,6 +268,7 @@ cells.extend([
         REPORT_DIR/'physical_and_statistics',
         composite_manifest=COMPOSITE_MANIFEST,
         selected_event_keys=events.event_key,
+        include_combined_union=INCLUDE_COMBINED_UNION,
         context_placement=CONTEXT_PLACEMENT,
         required_physical_fields=(('divergence',925),('height',500)))
     print('Integrated report:',integrated['pdf'])

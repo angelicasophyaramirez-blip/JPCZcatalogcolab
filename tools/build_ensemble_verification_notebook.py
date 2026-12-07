@@ -656,10 +656,12 @@ cells = [
     displacement within the union. A smaller CRPS is not automatically a better
     coastal forecast; compare it alongside both original regions.
 
-    This stage follows `LOAD_SAVED_RESULTS_ONLY`: False resumes missing forecast
-    inputs, while True reopens saved union tables without weather requests. The
-    event limit is None, so all selected cases are considered; completed checkpoints
-    are reused.
+    **Union is off by default**, independently of `LOAD_SAVED_RESULTS_ONLY`.
+    `RUN_COMBINED_UNION=False` skips this stage entirely, including union calculations
+    and spatial-data retrieval. To resume later, explicitly set it True; also set
+    `BUILD_COMBINED_UNION=True` only when calculating missing union means is intended.
+    Existing union outputs and checkpoints stay saved. Neither switch is enabled
+    by running the original two-region batch.
 
     The original two-region scalar means cannot reconstruct the union. This stage
     reuses matching regional WN2 input caches; only missing source inputs are read.
@@ -675,43 +677,47 @@ cells = [
     cell('code', '''
     # @title 8a · Preview, calculate, or reopen the combined-area comparison
     import matplotlib.pyplot as plt
-    BUILD_COMBINED_UNION = False  # Saved-only previews stay read-only.
-    if not globals().get('LOAD_SAVED_RESULTS_ONLY', True):
-        BUILD_COMBINED_UNION = True  # Resume only the explicitly requested missing leads.
+    RUN_COMBINED_UNION = False  # Off: no union calculations, exports, or spatial-data retrieval.
+    BUILD_COMBINED_UNION = False  # Explicit opt-in to calculate missing union means when RUN is True.
     COMBINED_EVENT_LIMIT = None  # All selected events; completed checkpoints resume. Use 2 for a small trial.
     COMBINED_PROBABILITY_BINS = 5
-    if any(name not in globals() for name in ('selected', 'archive', 'VERIFY_FIELDS', 'base_result_directory')):
-        raise RuntimeError('Run sections 1–3 of this updated notebook first. The original batch need not be rerun.')
-    _footprint, _geometry = plot_union_footprint()
-    display(_footprint)
-    plt.close(_footprint)
-    print('Geometry preview:', _geometry)
-    union_field_runs, union_selected, union_trial = run_union_comparison(
-        selected, archive, OUTPUT_DIR, base_result_directory, VERIFY_FIELDS,
-        build_missing=BUILD_COMBINED_UNION, limit=COMBINED_EVENT_LIMIT,
-        job_runner=make_forecast_job_runner(archive) if BUILD_COMBINED_UNION else None,
-        allow_era5t=ALLOW_ERA5T)
-    union_report_folders = export_union_comparison(union_field_runs, union_selected,
-        n_bins=COMBINED_PROBABILITY_BINS, method='Fixed bins')
-    for _run, _folder in zip(union_field_runs, union_report_folders):
-        print('NEW three-region reports:', _run['directory'])
-        display(pd.read_csv(_folder/'event_category_counts.csv'))
-        for _stem in ('rank_comparison_5groups', 'crps_comparison'):
-            if (_folder/(_stem+'.png')).is_file():
-                display_saved_verification_image(_folder/(_stem+'.png'), max_width=1250)
-        for _lead in LEAD_HOURS:
-            _image = _folder/f'reliability_comparison_combined_union_lead{_lead//24:02d}d.png'
-            if _image.is_file(): display_saved_verification_image(_image, max_width=1100)
-        print('Original two-region reports remain at:', base_result_directory)
-    if not union_field_runs:
-        print('Preview only. Set BUILD_COMBINED_UNION=True above to calculate the combined-area batch.')
+    if not RUN_COMBINED_UNION:
+        union_field_runs = []
+        print('Combined union is off. No union calculations or spatial-data retrieval. Continue to section 9 after original-region CRPSS.')
+    else:
+        if any(name not in globals() for name in ('selected', 'archive', 'VERIFY_FIELDS', 'base_result_directory')):
+            raise RuntimeError('Run sections 1–3 of this updated notebook first. The original batch need not be rerun.')
+        _footprint, _geometry = plot_union_footprint()
+        display(_footprint)
+        plt.close(_footprint)
+        print('Geometry preview:', _geometry)
+        union_field_runs, union_selected, union_trial = run_union_comparison(
+            selected, archive, OUTPUT_DIR, base_result_directory, VERIFY_FIELDS,
+            build_missing=BUILD_COMBINED_UNION, limit=COMBINED_EVENT_LIMIT,
+            job_runner=make_forecast_job_runner(archive) if BUILD_COMBINED_UNION else None,
+            allow_era5t=ALLOW_ERA5T)
+        union_report_folders = export_union_comparison(union_field_runs, union_selected,
+            n_bins=COMBINED_PROBABILITY_BINS, method='Fixed bins')
+        for _run, _folder in zip(union_field_runs, union_report_folders):
+            print('NEW three-region reports:', _run['directory'])
+            display(pd.read_csv(_folder/'event_category_counts.csv'))
+            for _stem in ('rank_comparison_5groups', 'crps_comparison'):
+                if (_folder/(_stem+'.png')).is_file():
+                    display_saved_verification_image(_folder/(_stem+'.png'), max_width=1250)
+            for _lead in LEAD_HOURS:
+                _image = _folder/f'reliability_comparison_combined_union_lead{_lead//24:02d}d.png'
+                if _image.is_file(): display_saved_verification_image(_image, max_width=1100)
+            print('Original two-region reports remain at:', base_result_directory)
+        if not union_field_runs:
+            print('Preview only. Set BUILD_COMBINED_UNION=True above to calculate the combined-area batch.')
     '''),
     cell('markdown', '''
     ### 8b · Saved union climatology and CRPSS (run directly after setup)
 
     Old reference polygon means cannot supply a union reference. This cell keeps
     the same frozen reference dates but uses a **new three-region reference folder**.
-    This cell defaults to **saved results only**. It checks existing compatible
+    This cell is **off by default** (`RUN_COMBINED_CRPSS=False`). When explicitly
+    enabled, it defaults to **saved results only**. It checks existing compatible
     reference folders and target checkpoints, assembles their saved values, and
     calculates CRPSS if the frozen reference is complete. If it is incomplete, it
     lists the pending dates and stops at a readiness report. **No ERA5/WN2 downloads
@@ -731,7 +737,7 @@ cells = [
     '''),
     cell('code', '''
     # @title 8b · Saved-only union reference and CRPSS
-    RUN_COMBINED_CRPSS = True  # Inspect saved reference and report available CRPSS.
+    RUN_COMBINED_CRPSS = False  # Off: skip union reference work and CRPSS; original regions remain in 5c-5d.
     BUILD_COMBINED_REFERENCE = False  # Saved-only default. True explicitly retrieves missing historical ERA5 targets.
     COMBINED_REFERENCE_CASES_PER_RUN = None  # Used only when the build switch is explicitly True.
     UNION_CLIMATOLOGY_KIND = globals().get('CLIMATOLOGY_KIND', 'Historical JPCZ cases')

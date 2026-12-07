@@ -76,7 +76,7 @@ def _append_saved_asset(writer, path, title):
 def build_integrated_casebook(catalog, assets, assessment, destination, *,
                               composite_manifest=None, context_placement='per_event',
                               required_physical_fields=(('divergence',925),('height',500)),
-                              selected_event_keys=None, progress=print):
+                              selected_event_keys=None, include_combined_union=True, progress=print):
     """a) peak figures; b) matching composites; c) group context; d) case CDFs.
 
     Matching composites require event_group and either sample_keys (a JSON list)
@@ -88,6 +88,10 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
         raise ValueError('Context placement must be per_event or once_per_category.')
     out=Path(destination);out.mkdir(parents=True,exist_ok=True)
     summary=Path(assessment['summary_pdf']);summary_index=pd.read_csv(summary.parent/'summary_page_index.csv')
+    if not include_combined_union:
+        # Titles encode field | region | lead; do not remove unrelated physical panels.
+        summary_index=summary_index.loc[~summary_index.title.str.split('|').map(
+            lambda parts:any(part.strip().casefold()=='combined union' for part in parts))].copy()
     cdf_index=pd.read_csv(summary.parent/'event_cdf_page_index.csv') if (summary.parent/'event_cdf_page_index.csv').is_file() else pd.DataFrame()
     if cdf_index.empty: raise ValueError('Build the saved per-event CDF export in Notebook 37 first.')
     cdf_index['canonical_key']=cdf_index.review_key.map(canonical_case_key)
@@ -133,9 +137,15 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
                                   status='saved' if Path(row['figure']).is_file() else 'missing_file'))
             physical=physical.loc[physical.figure.map(lambda path:Path(path).is_file())].copy()
         cdfs=cdf_index.loc[cdf_index.canonical_key.eq(key)].sort_values(['field','pressure_hpa','polygon'])
+        if not include_combined_union:
+            cdfs=cdfs.loc[~cdfs.polygon.str.strip().str.casefold().eq('combined union')].copy()
         matching=[]
         for row in composites.to_dict('records'):
             if row['event_group'] not in ('All',group): continue
+            if not include_combined_union and any(str(row.get(name,'')).strip().casefold()=='combined union'
+                                                   for name in ('polygon','region')):
+                audit.append(dict(event_number=number,section='composite',figure=row['figure'],status='excluded_union'))
+                continue
             sample=row.get('sample_signature','')
             if row.get('sample_keys'): sample=cohort_signature(json.loads(row['sample_keys']))
             file=Path(row['figure'])
@@ -148,10 +158,11 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
         token=hashlib.sha256(key.encode()).hexdigest()[:12]
         stem=out/'events'/f'event_{number:04d}_{token}';stem.parent.mkdir(exist_ok=True)
         pdf=stem.with_suffix('.pdf');state=stem.with_suffix('.json')
-        signature=hashlib.sha256(json.dumps(dict(version=1,event=key,group=group,physical=physical.fillna('').to_dict('records'),
+        signature=hashlib.sha256(json.dumps(dict(version=2,event=key,group=group,physical=physical.fillna('').to_dict('records'),
             files=[_casebook_stamp(p) for p in physical.get('figure',[])],composites=[_casebook_stamp(p) for p,_ in matching],
             context=_casebook_stamp(summary) if include_context else None,
-            cdfs=[_casebook_stamp(p) for p in cdfs.pdf],required=list(required_physical_fields)),sort_keys=True,default=str).encode()).hexdigest()
+            cdfs=[_casebook_stamp(p) for p in cdfs.pdf],context_pages=context_pages if include_context else [],
+            include_combined_union=include_combined_union,required=list(required_physical_fields)),sort_keys=True,default=str).encode()).hexdigest()
         reuse=False
         if pdf.is_file() and state.is_file():
             try:
@@ -189,7 +200,8 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
             if include_context:
                 writer.add_page(_casebook_text('c) Group-level forecast context',[
                     'The following regional pages describe the common set of events, including this case. They are not case-specific rank histograms.',
-                    'JPCZ polygon, Coastal wedge and Combined union are retained. Five rank groups and the existing statistics-table format are retained.',
+                    ('JPCZ polygon and Coastal wedge are included. Combined union is enabled when available.' if include_combined_union
+                     else 'JPCZ polygon and Coastal wedge are included. Combined union is off for this report.'),
                     'Ranks and CRPSS are primary. Any Brier/ROC entries remain exploratory because the binary threshold has not been physically justified.']))
                 source=PdfReader(summary)
                 for page in context_pages:writer.add_page(source.pages[page-1])
@@ -219,4 +231,5 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
     audited.loc[audited.section.eq('physical')].to_csv(out/'physical_figure_audit.csv',index=False)
     return dict(pdf=path,events=len(index),verification_cohort_events=len(cohort_events),
                 pages=sum(row['pages'] for row in index),weather_retrieved=False,
-                statistics_recomputed=False,context_placement=context_placement)
+                statistics_recomputed=False,context_placement=context_placement,
+                include_combined_union=include_combined_union)

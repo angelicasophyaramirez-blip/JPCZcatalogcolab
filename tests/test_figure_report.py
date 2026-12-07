@@ -157,6 +157,8 @@ def test_notebook_is_standalone_and_has_no_weather_retrieval():
     source = '\n'.join(''.join(c['source']) for c in notebook['cells'] if c['cell_type'] == 'code')
     ast.parse(source)
     assert 'def build_figure_report' in source
+    assert 'INCLUDE_COMBINED_UNION = False' in source
+    assert 'include_combined_union=INCLUDE_COMBINED_UNION' in source
     assert not any(term in source for term in ('earthaccess', 'open_zarr', 'gcsfs', 'weathernext_atlas import'))
 
 

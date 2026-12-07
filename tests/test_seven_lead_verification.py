@@ -25,6 +25,22 @@ def seven_leads():
     configure_verification_leads((1,5,10))
 
 
+def test_notebook_union_off_even_when_original_batch_can_retrieve():
+    notebook=json.loads((Path(__file__).resolve().parents[1]/'notebooks/37_weathernext2_ensemble_verification.ipynb').read_text())
+    union_cells=[''.join(cell['source']) for cell in notebook['cells']
+                 if cell['cell_type']=='code' and any('@title '+title in ''.join(cell['source']) for title in ('8a','8b'))]
+    assert len(union_cells)==2
+    namespace={'LOAD_SAVED_RESULTS_ONLY':False,'__name__':'__main__'}
+    for source in union_cells:
+        # Any weather, union report, or schedule call would fail: no helpers are supplied.
+        exec(source,namespace)
+    assert namespace['RUN_COMBINED_UNION'] is False
+    assert namespace['BUILD_COMBINED_UNION'] is False
+    assert namespace['RUN_COMBINED_CRPSS'] is False
+    assert namespace['BUILD_COMBINED_REFERENCE'] is False
+    assert namespace['union_field_runs']==[]
+
+
 def test_new_leads_reuse_completed_reference_and_forecasts(tmp_path):
     catalog,archive,_=synthetic_inputs();catalog=catalog.head(1)
     calls=[]

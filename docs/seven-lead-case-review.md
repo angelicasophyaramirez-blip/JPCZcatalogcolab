@@ -38,6 +38,16 @@ new lead values to have been retrieved first. A missing lead is not zero skill.
 
 ## Run Notebook 39
 
+Combined union is optional and off by default. In Notebook 37,
+`RUN_COMBINED_UNION=False` skips section 8a entirely and
+`RUN_COMBINED_CRPSS=False` skips section 8b; the build/download switches also stay
+False independently of `LOAD_SAVED_RESULTS_ONLY`. Original-region batches remain
+available. In Notebook 39, `INCLUDE_COMBINED_UNION=False` excludes saved union
+context, CDF pages and composites explicitly labelled with that region. Intact
+physical source figures remain intact. Existing union files are never deleted.
+To resume union work later, explicitly enable the corresponding run/build switches.
+Notebook 39 always reads saved files only, even when union pages are enabled.
+
 The default product now joins exactly the events in Notebook 37's CDF index:
 
 1. Saved physical figures at the catalog peak, keeping Notebook 35's full cloud,

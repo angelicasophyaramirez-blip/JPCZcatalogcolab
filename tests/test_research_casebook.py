@@ -3,7 +3,7 @@ from pathlib import Path
 import sys
 
 import pandas as pd
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 from reportlab.pdfgen.canvas import Canvas
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
@@ -13,6 +13,49 @@ from jpcz_catalog.research_casebook import build_integrated_casebook,cohort_sign
 def pdf(path,text):
     path.parent.mkdir(parents=True,exist_ok=True)
     c=Canvas(str(path));c.drawString(40,700,text);c.save()
+
+
+def test_union_switch_filters_context_cdfs_composites_and_invalidates_cache(tmp_path):
+    catalog=pd.DataFrame([dict(event_number=242,event_start='2023-01-23T19:00Z',
+        event_end='2023-01-24T08:00Z',event_peak='2023-01-24T02:00Z')])
+    key='2023-01-23T19:00:00|2023-01-24T08:00:00|2023-01-24T02:00:00'
+    assessment=tmp_path/'assessment';assessment.mkdir()
+    summary=assessment/'collective_summary.pdf'
+    context=[];cdfs=[]
+    writer=PdfWriter()
+    for page,region in enumerate(('JPCZ polygon','Coastal wedge','Combined union'),1):
+        asset=assessment/f'context{page}.pdf';pdf(asset,f'{region} CONTEXT')
+        writer.append(PdfReader(asset))
+        context.append(dict(page=page,title=f'divergence 925 hPa | {region} | 5 days'))
+        case=assessment/f'cdf{page}.pdf';pdf(case,f'{region} CASE CDF')
+        cdfs.append(dict(review_key=key,event_number=242,event_group='Vortex',field='divergence',
+            pressure_hpa=925,polygon=region,pdf=str(case)))
+    writer.write(summary);writer.close()
+    pd.DataFrame(context).to_csv(assessment/'summary_page_index.csv',index=False)
+    pd.DataFrame(cdfs).to_csv(assessment/'event_cdf_page_index.csv',index=False)
+    composite=tmp_path/'composite.pdf';pdf(composite,'UNION COMPOSITE')
+    manifest=tmp_path/'composites.csv'
+    pd.DataFrame([dict(figure=str(composite),event_group='Vortex',polygon='Combined union',
+        sample_signature=cohort_signature([key]))]).to_csv(manifest,index=False)
+    kwargs=dict(composite_manifest=manifest,progress=lambda _:None)
+    out=tmp_path/'report'
+    full=build_integrated_casebook(catalog,pd.DataFrame(),{'summary_pdf':summary},out,**kwargs)
+    assert 'Combined union CASE CDF' in '\n'.join(p.extract_text() for p in PdfReader(full['pdf']).pages)
+    filtered=build_integrated_casebook(catalog,pd.DataFrame(),{'summary_pdf':summary},out,
+        include_combined_union=False,**kwargs)
+    text='\n'.join(p.extract_text() for p in PdfReader(filtered['pdf']).pages)
+    for region in ('JPCZ polygon','Coastal wedge'):
+        assert f'{region} CONTEXT' in text and f'{region} CASE CDF' in text
+    assert 'Combined union CONTEXT' not in text
+    assert 'Combined union CASE CDF' not in text and 'UNION COMPOSITE' not in text
+    assert 'Combined union is off' in text
+    assert full['pages']==filtered['pages']+3
+    assert pd.read_csv(out/'casebook_event_index.csv').status.eq('built').all()
+    assert pd.read_csv(out/'composite_audit.csv').status.eq('excluded_union').all()
+    again=build_integrated_casebook(catalog,pd.DataFrame(),{'summary_pdf':summary},out,
+        include_combined_union=False,**kwargs)
+    assert again['include_combined_union'] is False
+    assert pd.read_csv(out/'casebook_event_index.csv').status.eq('cached').all()
 
 
 def test_casebook_keeps_peak_timing_and_group_context_distinct_and_refreshes(tmp_path):
