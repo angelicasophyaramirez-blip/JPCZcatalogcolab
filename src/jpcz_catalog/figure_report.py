@@ -14,6 +14,7 @@ REPORT_VERSION = 2
 DATES = ('event_start', 'event_end', 'event_peak')
 PHASES = (-12, 0, 12)
 LEADS = (24, 120, 240)
+SUPPORTED_SAVED_FORECAST_LEADS = (24, 72, 120, 168, 192, 216, 240)
 ASSET_COLUMNS = ['event_key', 'event_number', *DATES, 'source', 'field', 'level_hpa',
                  'domain', 'definition', 'units', 'offset_hours', 'lead_hours', 'member',
                  'valid_time', 'init_time', 'status', 'figure', 'kind', 'metadata_file']
@@ -96,8 +97,8 @@ def _validate_timing(row):
     else:
         lead = _number(row.get('lead_hours'))
         init = pd.to_datetime(row.get('init_time'), utc=True, errors='coerce')
-        if lead not in LEADS or pd.isna(init) or init + pd.Timedelta(hours=lead) != valid:
-            raise ValueError('WN2 initialization + lead must equal its actual valid_time (24/120/240-hour leads).')
+        if lead not in SUPPORTED_SAVED_FORECAST_LEADS or pd.isna(init) or init + pd.Timedelta(hours=lead) != valid:
+            raise ValueError('WN2 initialization + supported saved lead must equal its actual valid_time.')
         if not _text(row.get('member')):
             raise ValueError('WN2 figures require their saved member/ensemble-summary label.')
 

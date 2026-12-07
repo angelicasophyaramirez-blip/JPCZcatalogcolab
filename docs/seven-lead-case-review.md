@@ -38,6 +38,27 @@ new lead values to have been retrieved first. A missing lead is not zero skill.
 
 ## Run Notebook 39
 
+Notebook 39 now builds two independent PDFs from Drive:
+
+- `manual_review/notebook35_all_cases_manual_review.pdf`: all catalog events in
+  chronological start-time order, retaining each intact Notebook 35 phase page
+  at -12 h, peak and +12 h. IMERG/MODIS observations and ERA5 reanalysis remain
+  together, with source distinctions explained on the opening page. This product
+  has no WN2 date filter or dependency on Notebook 37. Missing phases are recorded
+  in `manual_figure_audit.csv` and stay visible in the PDF.
+- `physical_and_statistics/notebook37_physical_and_statistics_casebook.pdf`:
+  the saved verification cohort, with peak Notebook 35 context, saved Notebook 36
+  forecast maps, matching composites and Notebook 37 statistics/CDFs. Fields are
+  discovered automatically; the requested map checks are divergence at 925 hPa and
+  geopotential height at 500 hPa. Missing fields are listed without retrieving them.
+
+The manual book has its own `MANUAL_START_UTC`, `MANUAL_END_UTC` and pilot limit;
+the WN2 book retains the verification study window and category organization.
+`WN2_MAP_FIELDS=None` includes all saved fields/levels; set a list to narrow them.
+New or changed saved source figures invalidate only the affected event pages.
+Member labels and actual forecast times are preserved. A single-member map does
+not become an ensemble mean or a new verification statistic by being collected.
+
 Combined union is optional and off by default. In Notebook 37,
 `RUN_COMBINED_UNION=False` skips section 8a entirely and
 `RUN_COMBINED_CRPSS=False` skips section 8b; the build/download switches also stay
@@ -48,22 +69,45 @@ physical source figures remain intact. Existing union files are never deleted.
 To resume union work later, explicitly enable the corresponding run/build switches.
 Notebook 39 always reads saved files only, even when union pages are enabled.
 
-The default product now joins exactly the events in Notebook 37's CDF index:
+The WN2 product joins exactly the events in Notebook 37's CDF index:
 
 1. Saved physical figures at the catalog peak, keeping Notebook 35's full cloud,
    precipitation and circulation overview intact.
-2. Matching saved composites with documented sample membership.
-3. The group-level regional statistics, explicitly labelled as group context.
-4. The individual event's CRPS/CDF pages for each saved field and region.
+2. Saved Notebook 36 maps for every discovered field, level, member and lead.
+3. Matching saved composites with documented sample membership.
+4. The group-level regional statistics, explicitly labelled as group context.
+5. The individual event's CRPS/CDF pages for each saved verification field/region.
 
 Peak physical maps are not relabelled as simultaneous with Notebook 37's
 onset-aligned verification target. Group histograms are not recalculated from a
 single event. `CONTEXT_PLACEMENT='once_per_category'` is the default: it avoids
 repeated group pages while retaining every event's physical figures, matching
 composites and CDFs. `per_event` optionally repeats the statistical context.
-The final Notebook 39 cell automatically starts downloading the saved PDF and
-offers a retry button. It can run on its own after a reconnect, mounting Drive
-and reopening the existing report without rebuilding it.
+The final Notebook 39 cell automatically starts downloading both saved PDFs and
+offers separate retry buttons. It can run on its own after a reconnect, mounting
+Drive and reopening existing reports without rebuilding them.
+
+### Add new winter cases and height maps
+
+1. Run Notebook 38 to extend the existing detector catalog. Keep the frozen
+   thresholds; the availability preview and pending-data table govern the end of
+   usable coverage. This replaces a full historical rerun of Notebooks 04/06.
+2. In Notebook 35 refresh the catalog, screen new/revised events for vortex
+   association and export the missing phases. Keep `BATCH_RETRY_INCOMPLETE=False`
+   for the initial extension. A later explicit pass with it True retries old gaps;
+   archive coverage is not assumed to have improved until the source succeeds.
+3. Notebook 36's batch now selects divergence at 925 hPa and **height** at 500 hPa
+   in metres (not native geopotential in m2/s2). Validate a pilot member before
+   enabling its batch. It retains the selected member and its original 1/5/10-day
+   map leads; this does not create seven-lead, 64-member maps.
+4. Refresh Notebook 37 in Catalog mode with an open study end and
+   `LOAD_SAVED_RESULTS_ONLY=False` to resume missing inputs for new events.
+   Union stages remain off; then regenerate section 9. The sample count can change.
+   Height maps alone do not require height verification. To evaluate height too,
+   uncomment its `VERIFY_FIELDS` entry (`threshold=None`); this needs actual
+   forecast/ERA5 pairs and a matching reference for height CRPSS. Reference
+   retrieval remains off by default and unavailable scores stay unavailable.
+5. Run Notebook 39 to collect the refreshed saved outputs into the two books.
 
 `figure_manifest.csv` adds existing height, geopotential, PV or wind figures when
 they are exported. This collector does not derive absent fields. A missing

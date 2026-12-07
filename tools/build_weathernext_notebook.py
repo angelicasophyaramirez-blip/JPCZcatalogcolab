@@ -242,7 +242,8 @@ cells = [
 
     Leave this off while checking the first event. To run later, set `RUN_BATCH = True`.
     This keeps the **last displayed pilot's native member label**. The default batch requests
-    only **derived 925-hPa divergence**, with three leads and one overview per event.
+    **derived 925-hPa divergence and 500-hPa geopotential height**, with three leads
+    and one overview per event. Existing matching figures and regional caches are reused.
     Set BATCH_FIELDS to None to use both displayed pilot rows, or list the fields/levels/domains
     you want. Field selection does not change the selected member or the onset target.
     Negative divergence is convergence; values retain their signs.
@@ -256,7 +257,10 @@ cells = [
     cell("code", """
     RUN_BATCH = False
     BATCH_LIMIT = None  # use 2 for a small pilot, or None for all selected events
-    BATCH_FIELDS = [{'field':'divergence', 'level':925, 'domain':(125.,145.,33.,47.)}]
+    BATCH_FIELDS = [
+        {'field':'divergence', 'level':925, 'domain':(125.,145.,33.,47.)},
+        {'field':'height', 'level':500, 'domain':(125.,145.,33.,47.)},
+    ]
     BATCH_EVENT_GROUP = 'All'  # 'Vortex', 'Non-vortex', or 'Unknown'; independent of the browser filter.
     if RUN_BATCH:
         display(export_catalog_single_member(browser, limit=BATCH_LIMIT, fields=BATCH_FIELDS,

@@ -163,9 +163,14 @@ def test_notebook_is_standalone_and_has_no_weather_retrieval():
     assert 'DOWNLOAD_INTEGRATED_REPORT = True' in source
     download_source=''.join(notebook['cells'][-1]['source'])
     assert notebook['cells'][-1]['id']=='integrated-download'
-    assert 'files.download(str(_casebook_pdf))' in download_source
-    assert 'on_click(download_finished_casebook)' in download_source
+    assert 'files.download(str(path))' in download_source
+    assert 'button.on_click(' in download_source
+    assert 'notebook35_all_cases_manual_review.pdf' in download_source
+    assert 'notebook37_physical_and_statistics_casebook.pdf' in download_source
     assert 'build_integrated_casebook(' not in download_source
+    assert 'BUILD_MANUAL_REVIEW = True' in source
+    assert 'MANUAL_START_UTC = None' in source
+    assert 'wn2_fields=WN2_MAP_FIELDS' in source
     assert not any(term in source for term in ('earthaccess', 'open_zarr', 'gcsfs', 'weathernext_atlas import'))
 
 

@@ -8,12 +8,79 @@ from pypdf import PdfReader, PdfWriter
 from reportlab.pdfgen.canvas import Canvas
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
-from jpcz_catalog.research_casebook import build_integrated_casebook,cohort_signature
+from jpcz_catalog.research_casebook import build_integrated_casebook,build_manual_review_casebook,cohort_signature
 
 
 def pdf(path,text):
     path.parent.mkdir(parents=True,exist_ok=True)
     c=Canvas(str(path));c.drawString(40,700,text);c.save()
+
+
+def test_manual_book_full_catalog_chronology_phases_missing_and_refresh(tmp_path):
+    catalog=[];assets=[]
+    for number,date in ((1,'2023-01-02'),(2,'2000-01-01'),(3,'2026-12-01')):
+        start=date+'T00:00Z';peak=date+'T06:00Z';end=date+'T12:00Z';key='|'.join((start,end,peak))
+        catalog.append(dict(event_number=number,event_start=start,event_peak=peak,event_end=end))
+        for offset in (-12,0,12):
+            if number==3 or (number==1 and offset==12):continue
+            path=tmp_path/f'case{number}_phase{offset}.pdf';pdf(path,f'INTACT IMERG MODIS ERA5 EVENT {number} PHASE {offset}')
+            assets.append(dict(event_key=key,source='ERA5',kind='notebook35_six_panel',offset_hours=offset,
+                valid_time=str(pd.to_datetime(peak,utc=True)+pd.Timedelta(hours=offset)),figure=str(path)))
+    catalog=pd.DataFrame(catalog);assets=pd.DataFrame(assets);destination=tmp_path/'manual'
+    result=build_manual_review_casebook(catalog,assets,destination,progress=lambda _:None)
+    assert result['events']==3 and result['pages']==10 and result['weather_retrieved'] is False
+    index=pd.read_csv(destination/'manual_event_index.csv')
+    assert index.event_number.tolist()==[2,1,3]  # Chronology, no held-out date or group filter.
+    text='\n'.join(page.extract_text() for page in PdfReader(result['pdf']).pages)
+    assert text.index('INTACT IMERG MODIS ERA5 EVENT 2 PHASE -12')<text.index('INTACT IMERG MODIS ERA5 EVENT 2 PHASE 0')
+    assert 'Event 1 | +12 h from peak unavailable' in text
+    assert 'Event 3 | Peak unavailable' in text
+    assert len(pd.read_csv(destination/'manual_figure_audit.csv').query("status=='missing_phase'"))==4
+    build_manual_review_casebook(catalog,assets,destination,progress=lambda _:None)
+    assert pd.read_csv(destination/'manual_event_index.csv').status.eq('cached').all()
+    pdf(Path(assets.iloc[0].figure),'UPDATED SAVED SOURCE')
+    build_manual_review_casebook(catalog,assets,destination,progress=lambda _:None)
+    statuses=pd.read_csv(destination/'manual_event_index.csv').set_index('event_number').status
+    assert statuses.to_dict()=={2:'cached',1:'built',3:'cached'}
+
+
+def test_integrated_adds_saved_wn2_fields_and_refreshes_without_fake_statistics(tmp_path):
+    event=dict(event_number=242,event_start='2023-01-23T19:00Z',event_end='2023-01-24T08:00Z',event_peak='2023-01-24T02:00Z')
+    key='|'.join(event[name] for name in ('event_start','event_end','event_peak'))
+    assessment=tmp_path/'assessment';assessment.mkdir()
+    summary=assessment/'collective_summary.pdf';pdf(summary,'DIVERGENCE STATISTICS ONLY')
+    pd.DataFrame([dict(page=1,title='divergence 925 hPa | Coastal wedge | 1 days')]).to_csv(assessment/'summary_page_index.csv',index=False)
+    cdf=assessment/'cdf.pdf';pdf(cdf,'DIVERGENCE CASE CDF')
+    pd.DataFrame([dict(review_key=key,event_number=242,event_group='Vortex',field='divergence',pressure_hpa=925,
+        polygon='Coastal wedge',pdf=str(cdf),valid_time_utc='2023-01-23T18:00Z')]).to_csv(assessment/'event_cdf_page_index.csv',index=False)
+    assets=[]
+    for field,level,lead in (('divergence',925,24),('divergence',925,72)):
+        path=tmp_path/f'{field}{lead}.pdf';pdf(path,f'WN2 {field} MEMBER 7 LEAD {lead}')
+        assets.append(dict(event_key=key,source='WN2',field=field,level_hpa=level,member='7',lead_hours=lead,
+            valid_time='2023-01-23T18:00Z',init_time=str(pd.Timestamp('2023-01-23T18:00Z')-pd.Timedelta(hours=lead)),
+            figure=str(path),offset_hours=None))
+    args=(pd.DataFrame([event]),pd.DataFrame(assets),{'summary_pdf':summary},tmp_path/'report')
+    kwargs=dict(required_physical_fields=(),required_wn2_fields=(('divergence',925),('height',500)),progress=lambda _:None)
+    first=build_integrated_casebook(*args,**kwargs)
+    text='\n'.join(page.extract_text() for page in PdfReader(first['pdf']).pages)
+    assert 'WN2 divergence MEMBER 7 LEAD 24' in text and 'WN2 divergence MEMBER 7 LEAD 72' in text
+    assert 'height at 500 hPa' in text
+    height=tmp_path/'height.pdf';pdf(height,'ADDED WN2 HEIGHT 500 MEMBER 7')
+    extra={**assets[0],'field':'height','level_hpa':500,'figure':str(height)}
+    expanded=pd.DataFrame(assets+[extra])
+    second=build_integrated_casebook(args[0],expanded,args[2],args[3],**kwargs)
+    text='\n'.join(page.extract_text() for page in PdfReader(second['pdf']).pages)
+    assert 'ADDED WN2 HEIGHT 500 MEMBER 7' in text
+    assert 'DIVERGENCE STATISTICS ONLY' in text
+    assert 'WN2 field maps not exported yet' not in text
+    index=pd.read_csv(args[3]/'casebook_event_index.csv')
+    assert index.wn2_maps.iloc[0]==3 and index.status.iloc[0]=='built'
+    assert index.missing_wn2_fields.isna().all()
+    assert len(pd.read_csv(args[3]/'wn2_figure_audit.csv'))==3
+    build_integrated_casebook(args[0],expanded,args[2],args[3],**kwargs)
+    assert pd.read_csv(args[3]/'casebook_event_index.csv').status.eq('cached').all()
+    filtered=build_integrated_casebook(args[0],expanded,args[2],args[3],wn2_fields=[('divergence',925)],**kwargs)
+    assert 'ADDED WN2 HEIGHT' not in '\n'.join(page.extract_text() for page in PdfReader(filtered['pdf']).pages)
 
 
 def test_short_default_retains_cases_and_replaces_repeated_cached_context(tmp_path):

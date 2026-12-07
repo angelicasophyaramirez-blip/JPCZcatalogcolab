@@ -73,10 +73,98 @@ def _append_saved_asset(writer, path, title):
     return len(writer.pages)-start
 
 
+def build_manual_review_casebook(catalog, assets, destination, *, progress=print):
+    """Full catalog in chronological order, with intact Notebook 35 phase exports.
+
+    This product has no dependency on WN2 eligibility or Notebook 37 scalar tables.
+    Pass a prepared inventory to select the desired Notebook 35 window/settings.
+    """
+    from pypdf import PdfReader, PdfWriter
+    out=Path(destination);out.mkdir(parents=True,exist_ok=True)
+    events=catalog.copy()
+    events['canonical_key']=events.apply(lambda row:canonical_case_key(row.get('event_key') or
+        '|'.join(str(row[name]) for name in ('event_start','event_end','event_peak'))),axis=1)
+    if events.canonical_key.duplicated().any():raise ValueError('Duplicate manual-review catalog identities.')
+    events=events.assign(_start=pd.to_datetime(events.event_start,utc=True),
+        _peak=pd.to_datetime(events.event_peak,utc=True)).sort_values(['_start','_peak','event_number'])
+    if events.empty:raise ValueError('No catalog events for the manual-review book.')
+    data=assets.copy()
+    if len(data):
+        data['canonical_key']=data.event_key.map(canonical_case_key)
+        data=data.loc[data.source.eq('ERA5') & data.kind.eq('notebook35_six_panel')].copy()
+    index=[];audit=[]
+    for event in events.to_dict('records'):
+        key=event['canonical_key'];number=int(event['event_number'])
+        selected=data.loc[data.canonical_key.eq(key)].copy() if len(data) else data
+        records=selected.astype(object).where(selected.notna(),'').to_dict('records')
+        signature=hashlib.sha256(json.dumps(dict(version=1,key=key,number=number,records=records,
+            files=[_casebook_stamp(row['figure']) for row in records]),sort_keys=True,default=str).encode()).hexdigest()
+        stem=out/'events'/f'event_{number:04d}_{hashlib.sha256(key.encode()).hexdigest()[:12]}'
+        stem.parent.mkdir(exist_ok=True);pdf=stem.with_suffix('.pdf');state=stem.with_suffix('.json')
+        reuse=False
+        if pdf.is_file() and state.is_file():
+            try:
+                previous=json.loads(state.read_text())
+                reuse=previous.get('signature')==signature and previous.get('pages')==len(PdfReader(pdf).pages)
+            except (OSError,ValueError):pass
+        writer=PdfWriter() if not reuse else None
+        for offset in (-12,0,12):
+            phase='Peak' if offset==0 else f'{offset:+d} h from peak'
+            rows=selected.loc[pd.to_numeric(selected.offset_hours,errors='coerce').eq(offset)].drop_duplicates('figure') if len(selected) else selected
+            saved=[]
+            for row in rows.to_dict('records'):
+                file=Path(row['figure']);exists=file.is_file()
+                audit.append(dict(event_number=number,canonical_key=key,offset_hours=offset,figure=str(file),
+                    status='saved' if exists else 'missing_file',source_status=row.get('status',''),
+                    metadata_file=row.get('metadata_file','')))
+                if exists:saved.append(row)
+            if not saved:
+                audit.append(dict(event_number=number,canonical_key=key,offset_hours=offset,figure='',
+                    status='missing_phase',source_status='',metadata_file=''))
+                if writer is not None:writer.add_page(_casebook_text(f'Event {number} | {phase} unavailable',[
+                    f"Catalog start: {event['event_start']} UTC; peak: {event['event_peak']} UTC.",
+                    'No matching saved Notebook 35 phase figure was found. This is not a zero precipitation or divergence value.',
+                    'Refresh only missing/changed exports in Notebook 35, then rerun this collector. No weather was requested here.']))
+            elif writer is not None:
+                for row in saved:
+                    expected=pd.to_datetime(event['event_peak'],utc=True)+pd.Timedelta(hours=offset)
+                    if pd.to_datetime(row['valid_time'],utc=True)!=expected:
+                        raise ValueError('Manual-review phase does not match its catalog peak offset.')
+                    _append_saved_asset(writer,row['figure'],f'Event {number} | {phase} | Notebook 35 IMERG/MODIS + ERA5')
+        if writer is not None:
+            temporary=pdf.with_suffix('.tmp.pdf')
+            with temporary.open('wb') as stream:writer.write(stream)
+            temporary.replace(pdf);writer.close()
+            _casebook_atomic_json(state,dict(signature=signature,pages=len(PdfReader(pdf).pages)))
+        index.append(dict(event_number=number,canonical_key=key,event_start=event['event_start'],
+            event_peak=event['event_peak'],pdf=str(pdf),pages=len(PdfReader(pdf).pages),status='cached' if reuse else 'built'))
+        pd.DataFrame(index).to_csv(out/'manual_event_index.csv',index=False)
+        progress(f'Manual review event {number}: {index[-1]["pages"]} phase pages; {index[-1]["status"]}')
+    writer=PdfWriter()
+    writer.add_page(_casebook_text('Full-catalog manual case review',[
+        f'{len(events)} catalog events in chronological start-time order; no WN2 date or availability filter.',
+        'Each event retains its saved -12 h, peak and +12 h Notebook 35 figures, intact.',
+        'Observational context: IMERG precipitation rate/accumulation and MODIS satellite imagery.',
+        'Reanalysis context on the same source page: ERA5 925-hPa divergence, vorticity, winds and sea-level pressure.',
+        'MODIS panels may be daytime daily mosaics. Read the original panel timestamps and missing-data messages.',
+        'This PDF collects saved figures only. It does not rerun the detector, download precipitation or calculate fields.',
+        'Missing or failed source phases are retained and recorded in manual_figure_audit.csv.']))
+    for row in index:
+        row['first_page']=len(writer.pages)+1
+        writer.append(PdfReader(row['pdf']),outline_item=f"Event {row['event_number']} | {row['event_start']}",import_outline=False)
+    path=out/'notebook35_all_cases_manual_review.pdf';temporary=path.with_suffix('.tmp.pdf')
+    with temporary.open('wb') as stream:writer.write(stream)
+    temporary.replace(path);writer.close()
+    pd.DataFrame(index).to_csv(out/'manual_event_index.csv',index=False)
+    pd.DataFrame(audit).to_csv(out/'manual_figure_audit.csv',index=False)
+    return dict(pdf=path,events=len(events),pages=1+sum(row['pages'] for row in index),weather_retrieved=False)
+
+
 def build_integrated_casebook(catalog, assets, assessment, destination, *,
                               composite_manifest=None, context_placement='once_per_category',
                               required_physical_fields=(('divergence',925),('height',500)),
-                              selected_event_keys=None, include_combined_union=True, progress=print):
+                              selected_event_keys=None, include_combined_union=True,
+                              wn2_fields=None, required_wn2_fields=(), progress=print):
     """a) peak figures; b) matching composites; c) group context; d) case CDFs.
 
     Matching composites require event_group and either sample_keys (a JSON list)
@@ -136,6 +224,17 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
                 audit.append(dict(event_number=number,section='physical',figure=row['figure'],
                                   status='saved' if Path(row['figure']).is_file() else 'missing_file'))
             physical=physical.loc[physical.figure.map(lambda path:Path(path).is_file())].copy()
+        forecasts=data.loc[data.canonical_key.eq(key)&data.source.eq('WN2')].copy() if len(data) else data
+        if len(forecasts) and wn2_fields is not None:
+            allowed={(str(field),int(level)) for field,level in wn2_fields}
+            forecasts=forecasts.loc[[(str(row.field),int(row.level_hpa)) in allowed for row in forecasts.itertuples()]].copy()
+        if len(forecasts):
+            forecasts=forecasts.drop_duplicates('figure').sort_values(['field','level_hpa','member','lead_hours','valid_time','init_time','figure'])
+            for row in forecasts.to_dict('records'):
+                audit.append(dict(event_number=number,section='wn2',figure=row['figure'],
+                    status='saved' if Path(row['figure']).is_file() else 'missing_file',field=row['field'],
+                    level_hpa=row['level_hpa'],member=row['member'],lead_hours=row['lead_hours'],valid_time=row['valid_time']))
+            forecasts=forecasts.loc[forecasts.figure.map(lambda path:Path(path).is_file())].copy()
         cdfs=cdf_index.loc[cdf_index.canonical_key.eq(key)].sort_values(['field','pressure_hpa','polygon'])
         if not include_combined_union:
             cdfs=cdfs.loc[~cdfs.polygon.str.strip().str.casefold().eq('combined union')].copy()
@@ -160,11 +259,14 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
         pdf=stem.with_suffix('.pdf');state=stem.with_suffix('.json')
         # Preserve scalar types without pandas' deprecated object-array downcast.
         physical_records=physical.astype(object).where(physical.notna(),'').to_dict('records')
-        signature=hashlib.sha256(json.dumps(dict(version=2,event=key,group=group,physical=physical_records,
+        forecast_records=forecasts.astype(object).where(forecasts.notna(),'').to_dict('records')
+        signature=hashlib.sha256(json.dumps(dict(version=3,event=key,group=group,physical=physical_records,
+            forecasts=forecast_records,forecast_files=[_casebook_stamp(p) for p in forecasts.get('figure',[])],
             files=[_casebook_stamp(p) for p in physical.get('figure',[])],composites=[_casebook_stamp(p) for p,_ in matching],
             context=_casebook_stamp(summary) if include_context else None,
             cdfs=[_casebook_stamp(p) for p in cdfs.pdf],context_pages=context_pages if include_context else [],
-            include_combined_union=include_combined_union,required=list(required_physical_fields)),sort_keys=True,default=str).encode()).hexdigest()
+            include_combined_union=include_combined_union,required=list(required_physical_fields),
+            required_wn2=list(required_wn2_fields)),sort_keys=True,default=str).encode()).hexdigest()
         reuse=False
         if pdf.is_file() and state.is_file():
             try:
@@ -172,6 +274,10 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
                 reuse=previous.get('signature')==signature and len(PdfReader(pdf).pages)==previous.get('pages',-1)
             except (OSError,ValueError):pass
         missing=[]
+        missing_wn2=[]
+        for field,level in required_wn2_fields:
+            found=len(forecasts) and (forecasts.field.eq(field)&pd.to_numeric(forecasts.level_hpa,errors='coerce').eq(level)).any()
+            if not found:missing_wn2.append(f'{field} at {level} hPa')
         for field,level in required_physical_fields:
             fields=('height','geopotential') if field=='height' else (field,)
             found=len(physical) and (physical.field.isin(fields)&pd.to_numeric(physical.level_hpa,errors='coerce').eq(level)).any()
@@ -182,12 +288,12 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
             writer.add_page(_casebook_text(f'Event {number} | {group}',[
                 f"Catalog peak: {event['event_peak']} UTC. Physical pages retain their actual source timestamps.",
                 'Statistical verification target: '+(' | '.join(times) if times else 'see the saved CDF source labels'),
-                'Order: a) saved peak physical figures; b) matching composites; c) group-level rank/CRPSS context; d) this event\'s CRPS/CDF figures.',
+                'Sources: Notebook 35 = IMERG/MODIS observations + ERA5 reanalysis; Notebook 36 = WN2 forecast maps.',
+                'Order: peak reference; saved WN2 field maps; matching composites; shared statistics; individual CRPS/CDFs.',
                 'Group statistics repeat the common sample; they are NOT recalculated from this individual case.',
                 'Notebook 37 uses an onset-aligned verification target. Peak maps and verification targets are not assumed simultaneous.',
-                'Missing physical exports: '+(', '.join(missing) or 'none among the requested fields'),
+                'Missing physical exports: '+(', '.join(missing) or 'none requested')+' | Missing WN2 fields: '+(', '.join(missing_wn2) or 'none requested'),
                 'Composites: '+(str(len(matching))+' matching saved exports.' if matching else 'No sample-verified matching composite was found. See expected_composite_samples.csv.'),
-                'Original source figures and their observational/satellite availability messages are preserved.',
                 'Satellite panels may be daily mosaics, not observations at the exact peak hour. Use the source date/time labels.']))
             if not len(physical):writer.add_page(_casebook_text('a) Peak physical figures unavailable',['No saved peak export matches this exact catalog identity. No replacement weather was calculated.']))
             for row in physical.to_dict('records'):
@@ -197,6 +303,21 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
                 valid=valid.tz_localize('UTC') if valid.tzinfo is None else valid.tz_convert('UTC')
                 if valid!=peak:raise ValueError('A physical peak asset has a different valid time. Fix its manifest.')
                 _append_saved_asset(writer,row['figure'],f"a) Peak physical | {row['field']} {row['level_hpa']} hPa | {row['valid_time']}")
+            for row in forecast_records:
+                valid=pd.to_datetime(row['valid_time'],utc=True);init=pd.to_datetime(row['init_time'],utc=True)
+                if init+pd.Timedelta(hours=float(row['lead_hours']))!=valid:
+                    raise ValueError('WN2 figure initialization plus lead does not match its valid time.')
+                if times and valid not in set(pd.to_datetime(times,utc=True)):
+                    raise ValueError('Saved WN2 map target differs from this case\'s verification target. Review its metadata.')
+                _append_saved_asset(writer,row['figure'],
+                    f"WN2 forecast | {row['field']} {row['level_hpa']} hPa | member {row['member']} | {float(row['lead_hours'])/24:g} d | valid {row['valid_time']}")
+            if missing_wn2:
+                writer.add_page(_casebook_text('WN2 field maps not exported yet',[
+                    'Missing requested map fields: '+', '.join(missing_wn2),
+                    'Export these fields for this event in Notebook 36, then rerun Notebook 39.',
+                    'Notebook 36 maps represent the explicitly selected member, not a 64-member ensemble mean.',
+                    'A saved map is separate from a verification statistic: Notebook 37 must evaluate that field to add its ranks/CRPS/CRPSS.',
+                    'No replacement forecast was downloaded or calculated by this collector.']))
             for file,row in matching:
                 _append_saved_asset(writer,file,f"b) Matching composite | {row['event_group']} | {row.get('field','saved field')}")
             if include_context:
@@ -216,7 +337,8 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
         category_context.add(group)
         count=len(PdfReader(pdf).pages)
         index.append(dict(event_number=number,canonical_key=key,event_group=group,pdf=str(pdf),pages=count,
-                          missing_physical_fields=' | '.join(missing),status='cached' if reuse else 'built'))
+                          missing_physical_fields=' | '.join(missing),missing_wn2_fields=' | '.join(missing_wn2),
+                          wn2_maps=len(forecasts),status='cached' if reuse else 'built'))
         pd.DataFrame(index).to_csv(out/'casebook_event_index.csv',index=False)
         progress(f'Event {number}: {count} saved-figure pages; {index[-1]["status"]}')
     writer=PdfWriter();page_index=[]
@@ -228,9 +350,10 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
     with temporary.open('wb') as stream:writer.write(stream)
     temporary.replace(path);writer.close()
     pd.DataFrame(page_index).to_csv(out/'casebook_page_index.csv',index=False)
-    audited=pd.DataFrame(audit,columns=['event_number','section','figure','status'])
+    audited=pd.DataFrame(audit).reindex(columns=['event_number','section','figure','status','field','level_hpa','member','lead_hours','valid_time'])
     audited.loc[audited.section.eq('composite')].to_csv(out/'composite_audit.csv',index=False)
     audited.loc[audited.section.eq('physical')].to_csv(out/'physical_figure_audit.csv',index=False)
+    audited.loc[audited.section.eq('wn2')].to_csv(out/'wn2_figure_audit.csv',index=False)
     return dict(pdf=path,events=len(index),verification_cohort_events=len(cohort_events),
                 pages=sum(row['pages'] for row in index),weather_retrieved=False,
                 statistics_recomputed=False,context_placement=context_placement,

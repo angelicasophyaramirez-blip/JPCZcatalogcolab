@@ -14,6 +14,7 @@ scheme = next(ast.literal_eval(node.value) for node in ast.parse(atlas_source).b
     if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'VORTEX_LABEL_SCHEME' for t in node.targets))
 embedded = (ROOT / 'src/jpcz_catalog/figure_report.py').read_text()
 embedded += f'\nimport re\nimport numpy as np\nVORTEX_LABEL_SCHEME = {scheme!r}\n\n' + label_helpers + '\n'
+embedded += '\n' + (PACKAGE/'research_casebook.py').read_text()
 
 
 def cell(kind, source, name):
@@ -214,16 +215,38 @@ cells = [
 # peak + composite + verification casebook the default Run-all product.
 for item in cells:
     if item['id']=='report-intro':
-        source=''.join(item['source'])
-        source=source.replace('# Notebook 39 · Saved ERA5 and WN2 figures by event',
-            '# Notebook 39 · Physical cases and saved Notebook 37 statistics\n\n'
-            '**Default:** section 7 joins peak physical figures, matching composites, group-level\n'
-            'rank/CRPSS context and individual CRPS/CDF pages for the exact saved verification\n'
-            'cohort. Shared statistics appear once per category by default, while physical\n'
-            'figures and individual CDFs remain per event. Union stays off.\n'
-            'The original map-only product described below remains optional; its\n'
-            'build and preview are skipped by default. Run all cells in order.\n\n'
-            '## Optional legacy map comparison')
+        source=textwrap.dedent('''
+        # Notebook 39 - Manual review and WN2 research casebooks
+
+        Run the cells in order to make **two PDFs from saved Drive outputs**:
+
+        1. **Full-catalog manual review:** every catalog event in chronological order,
+           with intact Notebook 35 figures at -12 h, peak and +12 h. Includes IMERG,
+           satellite imagery and ERA5 reanalysis. No WN2 date/eligibility restriction.
+        2. **WN2 casebook:** the saved Notebook 37 verification cohort (currently 39
+           cases until refreshed), with peak observational/reanalysis context, saved
+           Notebook 36 forecast maps, verified composites, shared ranks/CRPSS and
+           each event's CDFs. Statistics appear once per category. Union remains off.
+
+        Notebook 36's selected member, field, level, lead, initialization and target
+        remain explicit. Those maps are not 64-member ensemble means. All saved
+        fields are discovered by default; divergence at 925 hPa and height at 500 hPa
+        are requested map checks. Missing maps/fields are listed, never calculated here.
+
+        **Refresh workflow:** 38 extends the detector catalog; 35 screens and exports
+        new/changed cases; 36 exports selected forecast fields; 37 refreshes ensemble
+        verification and section 9; 39 rebuilds these two PDFs. Existing inputs and
+        figures are reused. To retry old IMERG gaps, explicitly enable Notebook 35's
+        incomplete-data retry pass; this collector does not retrieve precipitation.
+
+        Adding a height map does not create height verification statistics. Enable
+        height in Notebook 37's VERIFY_FIELDS if desired; a matching reference is
+        required for its CRPSS. A missing statistic remains missing.
+
+        No ERA5, WN2, IMERG or satellite data are downloaded by this notebook. The
+        final cell starts downloading the completed PDFs and offers separate buttons.
+        The older map-only comparison remains optional and off.
+        ''').strip()+'\n'
         item['source']=source.splitlines(keepends=True)
     if item['id']=='report-config':
         source=''.join(item['source']).replace('START_UTC = None', "START_UTC = '2023-01-01'")
@@ -233,11 +256,37 @@ for item in cells:
         source += "INCLUDE_COMBINED_UNION = False  # Exclude saved union statistics/CDFs; never retrieve or calculate union data here.\n"
         source += "CONTEXT_PLACEMENT = 'once_per_category'  # Shorter report; 'per_event' repeats shared statistics for every case.\n"
         source += "DOWNLOAD_INTEGRATED_REPORT = True  # Automatically download the finished PDF in the final cell.\n"
+        source += "BUILD_MANUAL_REVIEW = True\nBUILD_WN2_CASEBOOK = True\n"
+        source += "MANUAL_START_UTC = None  # Full catalog, independently of the WN2 study window.\nMANUAL_END_UTC = None\n"
+        source += "MANUAL_EVENT_LIMIT = None  # Optional small pilot; None includes all manual-review events.\n"
+        source += "WN2_MAP_FIELDS = None  # Auto-include every saved Notebook 36 field/level; optionally narrow to [(field, level)].\n"
+        source += "REQUIRED_WN2_MAP_FIELDS = [('divergence',925), ('height',500)]\n"
         item['source']=source.splitlines(keepends=True)
     if item['id'] in ('report-build','report-preview'):
         source=''.join(item['source'])
         source="if BUILD_LEGACY_MAP_REPORT:\n"+textwrap.indent(source,'    ')+"else:\n    print('Legacy map-only report skipped. Continue to the integrated casebook below.')\n"
+        if item['id']=='report-build':
+            item['id']='report-build'
+            source=textwrap.dedent('''
+            manual_review = None
+            if BUILD_MANUAL_REVIEW:
+                manual_events, manual_assets = prepare_report_inventory(catalog,
+                    assets.loc[assets.kind.eq('notebook35_six_panel')],
+                    start=MANUAL_START_UTC, end=MANUAL_END_UTC,
+                    era5_hours=ERA5_BATCH_HOURS, order_by_group=False)
+                if MANUAL_EVENT_LIMIT is not None:
+                    manual_events = manual_events.head(MANUAL_EVENT_LIMIT).copy()
+                manual_review = build_manual_review_casebook(manual_events, manual_assets,
+                    REPORT_DIR/'manual_review')
+                print('Manual-review PDF:', manual_review['pdf'])
+                print('Manual review:', manual_review['events'], 'events;', manual_review['pages'], 'pages')
+            ''').strip()+'\n'+source
         ast.parse(source);item['source']=source.splitlines(keepends=True)
+    if item['id']=='report-build-title':
+        item['source']=['## 5 - Full-catalog chronological manual-review PDF\n',
+            '\nIntact Notebook 35 phase figures are collected for every selected manual-review event. '
+            'No WN2 eligibility filter applies. Missing phases stay visible. Changed saved figures '
+            'refresh their event pages; unchanged pages are reused.\n']
 cells.extend([
     cell('markdown','''
     ## 7 - Physical cases, matching composites and Notebook 37 figures
@@ -245,7 +294,8 @@ cells.extend([
     This is the default integrated report. It uses **the exact events in Notebook
     37's saved CDF index**, not every event in the full catalog. Each event has:
     a) intact peak physical figures (including precipitation/satellite panels),
-    b) matching saved composites, c) the regional group statistics, and
+    b) saved Notebook 36 field maps with their member/lead/target metadata,
+    c) matching saved composites, the regional group statistics, and
     d) that event's CRPS/CDF figures. **Combined union is off by default**;
     JPCZ polygon and Coastal wedge remain included. The switch only controls
     saved report pages: this notebook never retrieves spatial data or calculates
@@ -264,23 +314,29 @@ cells.extend([
     `VERIFICATION_RESULTS` to the original `.../catalog` folder; they do not become
     seven-lead results by being collected here. This notebook never downloads weather.
     ''','integrated-title'),
-    cell('code',(PACKAGE/'research_casebook.py').read_text(),'integrated-helpers'),
+    cell('code',"print('Casebook helpers loaded in section 3. Section 7 adds saved Notebook 36 forecast maps to the verification cohort.')",'integrated-helpers'),
     cell('code','''
     assessment_dir=VERIFICATION_RESULTS.parent/'review_downloads/assessment'
-    if not (assessment_dir/'collective_summary.pdf').is_file():
-        raise FileNotFoundError('Run Notebook 37 section 9 for this lead set first, or select its existing result folder.')
-    integrated=build_integrated_casebook(catalog,selected_figures,
-        {'summary_pdf':assessment_dir/'collective_summary.pdf'},
-        REPORT_DIR/'physical_and_statistics',
-        composite_manifest=COMPOSITE_MANIFEST,
-        selected_event_keys=events.event_key,
-        include_combined_union=INCLUDE_COMBINED_UNION,
-        context_placement=CONTEXT_PLACEMENT,
-        required_physical_fields=(('divergence',925),('height',500)))
-    print('Integrated report:',integrated['pdf'])
-    print('Casebook:',integrated['events'],'events;',integrated['pages'],'pages')
-    print('Matching composite samples:',REPORT_DIR/'physical_and_statistics/expected_composite_samples.csv')
-    print('Additional rank/reliability/CRPS visualizations remain in Notebook 37 additional_diagnostics.pdf.')
+    integrated = None
+    if not BUILD_WN2_CASEBOOK:
+        print('WN2 casebook build is off. The manual-review book is independent.')
+    elif not all((assessment_dir/name).is_file() for name in ('collective_summary.pdf','event_cdf_page_index.csv')):
+        print('WN2 casebook pending: run Notebook 37 section 9 for this lead set. The manual-review PDF is already available.')
+    else:
+        integrated=build_integrated_casebook(catalog,selected_figures,
+            {'summary_pdf':assessment_dir/'collective_summary.pdf'},
+            REPORT_DIR/'physical_and_statistics',
+            composite_manifest=COMPOSITE_MANIFEST,
+            selected_event_keys=events.event_key,
+            include_combined_union=INCLUDE_COMBINED_UNION,
+            wn2_fields=WN2_MAP_FIELDS, required_wn2_fields=REQUIRED_WN2_MAP_FIELDS,
+            context_placement=CONTEXT_PLACEMENT,
+            required_physical_fields=(('divergence',925),))
+        print('WN2 casebook:',integrated['pdf'])
+        print('Casebook:',integrated['events'],'events;',integrated['pages'],'pages')
+        print('Matching composite samples:',REPORT_DIR/'physical_and_statistics/expected_composite_samples.csv')
+        print('Saved map coverage:',REPORT_DIR/'physical_and_statistics/wn2_figure_audit.csv')
+        print('Additional statistical visualizations remain in Notebook 37 additional_diagnostics.pdf.')
     ''','integrated-build'),
     cell('markdown','''
     ### Matching existing composite figures
@@ -300,13 +356,13 @@ cells.extend([
     or satellite context. Missing fields are listed on each case's opening page.
     ''','integrated-composite-contract'),
     cell('markdown','''
-    ## 8 - Download the finished casebook
+    ## 8 - Download both finished casebooks
 
-    This final cell **automatically starts the PDF download** after the report is
-    saved to Drive. The button downloads the same existing file again without
-    rebuilding it. If the browser blocks the automatic download, use the button.
+    This final cell **automatically starts both PDF downloads** after the reports
+    are saved to Drive. Separate buttons download the same existing files again
+    without rebuilding them. If the browser blocks multiple downloads, use each button.
     After a reconnect, this cell can also run by itself; it mounts Drive if needed
-    and reopens the saved PDF. No weather or report calculations run here.
+    and reopens the saved PDFs. No weather or report calculations run here.
     ''','integrated-download-title'),
     cell('code','''
     from pathlib import Path
@@ -314,27 +370,34 @@ cells.extend([
     from IPython.display import display
     import ipywidgets as widgets
 
-    _casebook_default = Path('/content/drive/MyDrive/JPCZcatalog_outputs/event_figure_reports/saved_map_comparison/physical_and_statistics/notebook37_physical_and_statistics_casebook.pdf')
-    _casebook_pdf = Path(globals().get('integrated', {}).get('pdf',
-        Path(globals().get('REPORT_DIR', _casebook_default.parents[1]))/'physical_and_statistics'/_casebook_default.name))
+    _casebook_root = Path(globals().get('REPORT_DIR', '/content/drive/MyDrive/JPCZcatalog_outputs/event_figure_reports/saved_map_comparison'))
     if not Path('/content/drive/MyDrive').is_dir():
         drive.mount('/content/drive')
-    if not _casebook_pdf.is_file():
-        raise FileNotFoundError(f'No finished casebook at {_casebook_pdf}. Run section 7 first.')
-    print('Saved in Drive:', _casebook_pdf)
+    _casebook_products = [
+        ('Manual review - all cases', Path((globals().get('manual_review') or {}).get('pdf',
+            _casebook_root/'manual_review/notebook35_all_cases_manual_review.pdf'))),
+        ('WN2 maps and statistics', Path((globals().get('integrated') or {}).get('pdf',
+            _casebook_root/'physical_and_statistics/notebook37_physical_and_statistics_casebook.pdf')))]
+    _casebook_available = [(label,path) for label,path in _casebook_products if path.is_file()]
+    if not _casebook_available:
+        raise FileNotFoundError('No saved casebook PDFs. Run section 5 for manual review and section 7 for WN2.')
     _casebook_download_output = widgets.Output()
-    def download_finished_casebook(_button=None):
+    def download_finished_casebook(path):
         with _casebook_download_output:
             try:
-                files.download(str(_casebook_pdf))
+                files.download(str(path))
             except Exception as error:
                 print(f'The PDF remains saved in Drive. Download could not start: {error}. Retry with the button below.')
-    _casebook_download_button = widgets.Button(description='Download finished PDF', icon='download',
-        layout=widgets.Layout(width='240px'))
-    _casebook_download_button.on_click(download_finished_casebook)
-    display(_casebook_download_button, _casebook_download_output)
+    _casebook_buttons = []
+    for label,path in _casebook_available:
+        print(label, '| Saved in Drive:', path)
+        button = widgets.Button(description=label, icon='download', layout=widgets.Layout(width='280px'))
+        button.on_click(lambda _button, saved_path=path: download_finished_casebook(saved_path))
+        _casebook_buttons.append(button)
+    display(widgets.VBox(_casebook_buttons), _casebook_download_output)
     if globals().get('DOWNLOAD_INTEGRATED_REPORT', True):
-        download_finished_casebook()
+        for _label,path in _casebook_available:
+            download_finished_casebook(path)
     ''','integrated-download'),
 ])
 notebook = dict(cells=cells, metadata=dict(colab=dict(name='39_saved_event_figure_report.ipynb'),

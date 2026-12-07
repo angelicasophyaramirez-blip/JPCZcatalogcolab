@@ -177,6 +177,7 @@ cells = [
     LOAD_SAVED_RESULTS_ONLY = False  # Resume only missing inputs for the new leads. True = saved tables only.
     VERIFY_FIELDS = [
         {'field':'divergence', 'level':925, 'threshold':-2.0, 'direction':'less'},
+        # {'field':'height', 'level':500, 'threshold':None, 'direction':'less'},  # Optional height verification; maps alone are exported by Notebook 36.
         # {'field':'ertel_pv', 'level':500, 'threshold':None, 'direction':'greater'},
     ]
     # Other supported fields: 'u', 'v', 'winds' (speed derived from u/v), 'geopotential', 'height', 'ertel_pv'.
