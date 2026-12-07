@@ -61,6 +61,9 @@ onset-aligned verification target. Group histograms are not recalculated from a
 single event. `CONTEXT_PLACEMENT='once_per_category'` is the default: it avoids
 repeated group pages while retaining every event's physical figures, matching
 composites and CDFs. `per_event` optionally repeats the statistical context.
+The final Notebook 39 cell automatically starts downloading the saved PDF and
+offers a retry button. It can run on its own after a reconnect, mounting Drive
+and reopening the existing report without rebuilding it.
 
 `figure_manifest.csv` adds existing height, geopotential, PV or wind figures when
 they are exported. This collector does not derive absent fields. A missing

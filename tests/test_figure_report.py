@@ -160,6 +160,12 @@ def test_notebook_is_standalone_and_has_no_weather_retrieval():
     assert 'INCLUDE_COMBINED_UNION = False' in source
     assert 'include_combined_union=INCLUDE_COMBINED_UNION' in source
     assert "CONTEXT_PLACEMENT = 'once_per_category'" in source
+    assert 'DOWNLOAD_INTEGRATED_REPORT = True' in source
+    download_source=''.join(notebook['cells'][-1]['source'])
+    assert notebook['cells'][-1]['id']=='integrated-download'
+    assert 'files.download(str(_casebook_pdf))' in download_source
+    assert 'on_click(download_finished_casebook)' in download_source
+    assert 'build_integrated_casebook(' not in download_source
     assert not any(term in source for term in ('earthaccess', 'open_zarr', 'gcsfs', 'weathernext_atlas import'))
 
 

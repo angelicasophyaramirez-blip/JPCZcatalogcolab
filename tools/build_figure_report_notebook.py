@@ -232,6 +232,7 @@ for item in cells:
         source += "COMPOSITE_MANIFEST = DRIVE_ROOT/'composites/composite_figure_manifest.csv'\n"
         source += "INCLUDE_COMBINED_UNION = False  # Exclude saved union statistics/CDFs; never retrieve or calculate union data here.\n"
         source += "CONTEXT_PLACEMENT = 'once_per_category'  # Shorter report; 'per_event' repeats shared statistics for every case.\n"
+        source += "DOWNLOAD_INTEGRATED_REPORT = True  # Automatically download the finished PDF in the final cell.\n"
         item['source']=source.splitlines(keepends=True)
     if item['id'] in ('report-build','report-preview'):
         source=''.join(item['source'])
@@ -280,10 +281,6 @@ cells.extend([
     print('Casebook:',integrated['events'],'events;',integrated['pages'],'pages')
     print('Matching composite samples:',REPORT_DIR/'physical_and_statistics/expected_composite_samples.csv')
     print('Additional rank/reliability/CRPS visualizations remain in Notebook 37 additional_diagnostics.pdf.')
-    DOWNLOAD_INTEGRATED_REPORT=False
-    if DOWNLOAD_INTEGRATED_REPORT:
-        from google.colab import files
-        files.download(str(integrated['pdf']))
     ''','integrated-build'),
     cell('markdown','''
     ### Matching existing composite figures
@@ -302,6 +299,43 @@ cells.extend([
     six-panel image is kept intact here rather than cropping out precipitation
     or satellite context. Missing fields are listed on each case's opening page.
     ''','integrated-composite-contract'),
+    cell('markdown','''
+    ## 8 - Download the finished casebook
+
+    This final cell **automatically starts the PDF download** after the report is
+    saved to Drive. The button downloads the same existing file again without
+    rebuilding it. If the browser blocks the automatic download, use the button.
+    After a reconnect, this cell can also run by itself; it mounts Drive if needed
+    and reopens the saved PDF. No weather or report calculations run here.
+    ''','integrated-download-title'),
+    cell('code','''
+    from pathlib import Path
+    from google.colab import drive, files
+    from IPython.display import display
+    import ipywidgets as widgets
+
+    _casebook_default = Path('/content/drive/MyDrive/JPCZcatalog_outputs/event_figure_reports/saved_map_comparison/physical_and_statistics/notebook37_physical_and_statistics_casebook.pdf')
+    _casebook_pdf = Path(globals().get('integrated', {}).get('pdf',
+        Path(globals().get('REPORT_DIR', _casebook_default.parents[1]))/'physical_and_statistics'/_casebook_default.name))
+    if not Path('/content/drive/MyDrive').is_dir():
+        drive.mount('/content/drive')
+    if not _casebook_pdf.is_file():
+        raise FileNotFoundError(f'No finished casebook at {_casebook_pdf}. Run section 7 first.')
+    print('Saved in Drive:', _casebook_pdf)
+    _casebook_download_output = widgets.Output()
+    def download_finished_casebook(_button=None):
+        with _casebook_download_output:
+            try:
+                files.download(str(_casebook_pdf))
+            except Exception as error:
+                print(f'The PDF remains saved in Drive. Download could not start: {error}. Retry with the button below.')
+    _casebook_download_button = widgets.Button(description='Download finished PDF', icon='download',
+        layout=widgets.Layout(width='240px'))
+    _casebook_download_button.on_click(download_finished_casebook)
+    display(_casebook_download_button, _casebook_download_output)
+    if globals().get('DOWNLOAD_INTEGRATED_REPORT', True):
+        download_finished_casebook()
+    ''','integrated-download'),
 ])
 notebook = dict(cells=cells, metadata=dict(colab=dict(name='39_saved_event_figure_report.ipynb'),
     kernelspec=dict(display_name='Python 3', language='python', name='python3'),
