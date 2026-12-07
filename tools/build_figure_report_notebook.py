@@ -219,7 +219,9 @@ for item in cells:
             '# Notebook 39 · Physical cases and saved Notebook 37 statistics\n\n'
             '**Default:** section 7 joins peak physical figures, matching composites, group-level\n'
             'rank/CRPSS context and individual CRPS/CDF pages for the exact saved verification\n'
-            'cohort. The original map-only product described below remains optional; its\n'
+            'cohort. Shared statistics appear once per category by default, while physical\n'
+            'figures and individual CDFs remain per event. Union stays off.\n'
+            'The original map-only product described below remains optional; its\n'
             'build and preview are skipped by default. Run all cells in order.\n\n'
             '## Optional legacy map comparison')
         item['source']=source.splitlines(keepends=True)
@@ -229,7 +231,7 @@ for item in cells:
         source += "VERIFICATION_RESULTS = DRIVE_ROOT/'weathernext2_ensemble_verification/lead_sets/days_1_3_5_7_8_9_10/catalog'\n"
         source += "COMPOSITE_MANIFEST = DRIVE_ROOT/'composites/composite_figure_manifest.csv'\n"
         source += "INCLUDE_COMBINED_UNION = False  # Exclude saved union statistics/CDFs; never retrieve or calculate union data here.\n"
-        source += "CONTEXT_PLACEMENT = 'per_event'  # Or 'once_per_category' for a much shorter casebook.\n"
+        source += "CONTEXT_PLACEMENT = 'once_per_category'  # Shorter report; 'per_event' repeats shared statistics for every case.\n"
         item['source']=source.splitlines(keepends=True)
     if item['id'] in ('report-build','report-preview'):
         source=''.join(item['source'])
@@ -251,8 +253,11 @@ cells.extend([
 
     Group histograms/CRPSS summarize the common sample; they are not recalculated
     from one event. Peak maps and onset-aligned statistical targets retain their
-    distinct timestamps. Set `CONTEXT_PLACEMENT='once_per_category'` to avoid
-    repeating the group pages for every case.
+    distinct timestamps. **Shared statistical pages appear once per category by
+    default** (`CONTEXT_PLACEMENT='once_per_category'`). Every event still keeps
+    its physical figures, matching composites and individual CDFs. Set
+    `CONTEXT_PLACEMENT='per_event'` only to repeat the statistical pages for each
+    case. Rerunning reassembles saved figures without repeating any weather work.
 
     Run Notebook 37 section 9 first. Old three-lead results can be used by changing
     `VERIFICATION_RESULTS` to the original `.../catalog` folder; they do not become

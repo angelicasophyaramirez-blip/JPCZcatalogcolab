@@ -159,6 +159,7 @@ def test_notebook_is_standalone_and_has_no_weather_retrieval():
     assert 'def build_figure_report' in source
     assert 'INCLUDE_COMBINED_UNION = False' in source
     assert 'include_combined_union=INCLUDE_COMBINED_UNION' in source
+    assert "CONTEXT_PLACEMENT = 'once_per_category'" in source
     assert not any(term in source for term in ('earthaccess', 'open_zarr', 'gcsfs', 'weathernext_atlas import'))
 
 

@@ -1,6 +1,7 @@
 """Saved-only event assembly, cohort-safe composites and new-field refresh."""
 from pathlib import Path
 import sys
+import warnings
 
 import pandas as pd
 from pypdf import PdfReader, PdfWriter
@@ -13,6 +14,44 @@ from jpcz_catalog.research_casebook import build_integrated_casebook,cohort_sign
 def pdf(path,text):
     path.parent.mkdir(parents=True,exist_ok=True)
     c=Canvas(str(path));c.drawString(40,700,text);c.save()
+
+
+def test_short_default_retains_cases_and_replaces_repeated_cached_context(tmp_path):
+    assessment=tmp_path/'assessment';assessment.mkdir()
+    summary=assessment/'collective_summary.pdf';pdf(summary,'SHARED STATISTICS')
+    pd.DataFrame([dict(page=1,title='divergence 925 hPa | Coastal wedge | 5 days')]).to_csv(
+        assessment/'summary_page_index.csv',index=False)
+    catalog=[];assets=[];cdfs=[]
+    for number,group in ((1,'Vortex'),(2,'Vortex'),(3,'Non-vortex')):
+        start=f'2023-01-{number:02}T00:00Z';peak=f'2023-01-{number:02}T06:00Z';end=f'2023-01-{number:02}T12:00Z'
+        key='|'.join((start,end,peak))
+        catalog.append(dict(event_number=number,event_start=start,event_end=end,event_peak=peak))
+        physical=tmp_path/f'physical{number}.pdf';pdf(physical,f'PHYSICAL EVENT {number}')
+        assets.append(dict(event_key=key,source='ERA5',offset_hours=0,field='divergence',level_hpa=925,
+            valid_time=peak,figure=str(physical),available=True))
+        cdf=assessment/f'case{number}.pdf';pdf(cdf,f'CDF EVENT {number}')
+        cdfs.append(dict(review_key=key,event_number=number,event_group=group,field='divergence',
+            pressure_hpa=925,polygon='Coastal wedge',pdf=str(cdf)))
+    pd.DataFrame(cdfs).to_csv(assessment/'event_cdf_page_index.csv',index=False)
+    catalog=pd.DataFrame(catalog);assets=pd.DataFrame(assets)
+    assets['available']=assets.available.astype(object)  # Previously caused pandas' fillna downcast warning.
+    destination=tmp_path/'casebook'
+    kwargs=dict(include_combined_union=False,progress=lambda _:None)
+    repeated=build_integrated_casebook(catalog,assets,{'summary_pdf':summary},destination,
+        context_placement='per_event',**kwargs)
+    with warnings.catch_warnings():
+        warnings.simplefilter('error',FutureWarning)
+        compact=build_integrated_casebook(catalog,assets,{'summary_pdf':summary},destination,**kwargs)
+    text='\n'.join(page.extract_text() for page in PdfReader(compact['pdf']).pages)
+    assert compact['events']==3 and compact['context_placement']=='once_per_category'
+    assert compact['pages']==repeated['pages']-2
+    assert text.count('SHARED STATISTICS')==2
+    for number in (1,2,3):
+        assert f'PHYSICAL EVENT {number}' in text and f'CDF EVENT {number}' in text
+    index=pd.read_csv(destination/'casebook_event_index.csv').set_index('event_number')
+    assert index.loc[2,'status']=='built'  # Old repeated page was removed, not reused.
+    build_integrated_casebook(catalog,assets,{'summary_pdf':summary},destination,**kwargs)
+    assert pd.read_csv(destination/'casebook_event_index.csv').status.eq('cached').all()
 
 
 def test_union_switch_filters_context_cdfs_composites_and_invalidates_cache(tmp_path):

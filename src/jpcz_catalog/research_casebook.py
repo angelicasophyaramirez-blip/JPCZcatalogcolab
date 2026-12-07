@@ -74,7 +74,7 @@ def _append_saved_asset(writer, path, title):
 
 
 def build_integrated_casebook(catalog, assets, assessment, destination, *,
-                              composite_manifest=None, context_placement='per_event',
+                              composite_manifest=None, context_placement='once_per_category',
                               required_physical_fields=(('divergence',925),('height',500)),
                               selected_event_keys=None, include_combined_union=True, progress=print):
     """a) peak figures; b) matching composites; c) group context; d) case CDFs.
@@ -158,7 +158,9 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
         token=hashlib.sha256(key.encode()).hexdigest()[:12]
         stem=out/'events'/f'event_{number:04d}_{token}';stem.parent.mkdir(exist_ok=True)
         pdf=stem.with_suffix('.pdf');state=stem.with_suffix('.json')
-        signature=hashlib.sha256(json.dumps(dict(version=2,event=key,group=group,physical=physical.fillna('').to_dict('records'),
+        # Preserve scalar types without pandas' deprecated object-array downcast.
+        physical_records=physical.astype(object).where(physical.notna(),'').to_dict('records')
+        signature=hashlib.sha256(json.dumps(dict(version=2,event=key,group=group,physical=physical_records,
             files=[_casebook_stamp(p) for p in physical.get('figure',[])],composites=[_casebook_stamp(p) for p,_ in matching],
             context=_casebook_stamp(summary) if include_context else None,
             cdfs=[_casebook_stamp(p) for p in cdfs.pdf],context_pages=context_pages if include_context else [],

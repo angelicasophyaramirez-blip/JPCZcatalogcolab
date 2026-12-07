@@ -58,8 +58,9 @@ The default product now joins exactly the events in Notebook 37's CDF index:
 
 Peak physical maps are not relabelled as simultaneous with Notebook 37's
 onset-aligned verification target. Group histograms are not recalculated from a
-single event. `CONTEXT_PLACEMENT='per_event'` follows the requested order;
-`once_per_category` avoids repeated group pages in a shorter document.
+single event. `CONTEXT_PLACEMENT='once_per_category'` is the default: it avoids
+repeated group pages while retaining every event's physical figures, matching
+composites and CDFs. `per_event` optionally repeats the statistical context.
 
 `figure_manifest.csv` adds existing height, geopotential, PV or wind figures when
 they are exported. This collector does not derive absent fields. A missing
