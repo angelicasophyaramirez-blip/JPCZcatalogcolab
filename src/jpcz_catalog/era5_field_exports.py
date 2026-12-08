@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 import numpy as np
 import pandas as pd
@@ -81,56 +82,107 @@ def era5_export_plan(catalog, fields, *, domain=(125.,145.,33.,47.), offsets=(-1
     return jobs
 
 
-def index_era5_grid_caches(roots, destination):
-    """Index metadata once; forecast, climatology, untimed and ambiguous grids are not reused."""
-    path=Path(destination);old={}
+def _probe_grid_metadata(file):
+    """Read NetCDF headers directly; do not let xarray sniff every old Drive file."""
+    from netCDF4 import Dataset, num2date
+    file=Path(file)
+    with Dataset(file) as ds:
+        attrs={name:ds.getncattr(name) for name in ds.ncattrs()}
+        is35=(file.parent.name=='map_cache' and 'imerg_manual_case_review' in file.parts
+              and attrs.get('end_hour_utc') and int(attrs.get('mean_hours',0))==1)
+        trusted='arco-era5' in str(attrs.get('source_store','')) or bool(is35)
+        target=attrs.get('valid_time') or attrs.get('end_hour_utc')
+        if target is None and 'time' in ds.variables and ds.variables['time'].size==1:
+            variable=ds.variables['time']
+            target=str(num2date(variable[:].item(),variable.units,
+                calendar=getattr(variable,'calendar','standard'),only_use_cftime_datetimes=False))
+        record=dict(status='unverified')
+        if trusted and target is not None:
+            product=attrs.get('reference_product','')
+            record.update(status='compatible_candidate' if product in ('ERA5','ERA5T') else 'unverified_revision',
+                valid_time=iso_utc(target),variables=list(ds.variables),notebook35=bool(is35),
+                reference_product=product,revision=attrs.get('archive_revision',''))
+            if record['status']=='unverified_revision':record['reason']='Original final/preliminary revision was not recorded.'
+        else:record['reason']='No verified ERA5 provenance and exact one-hour timestamp; not guessed from filename.'
+        return record
+
+
+def _probe_grid_bounded(file,timeout):
+    with tempfile.TemporaryDirectory(prefix='jpcz-grid-header-') as temporary:
+        output=Path(temporary)/'header.json'
+        env=dict(os.environ);env['PYTHONPATH']=str(Path(__file__).resolve().parents[1])+os.pathsep+env.get('PYTHONPATH','')
+        process=subprocess.run([sys.executable,'-m',__name__,'--probe-grid',str(file),str(output)],
+            env=env,capture_output=True,text=True,timeout=timeout)
+        if process.returncode or not output.is_file():raise OSError((process.stderr or process.stdout)[-800:])
+        return json.loads(output.read_text())
+
+
+def index_era5_grid_caches(roots,destination,*,jobs=None,progress=print,
+                           per_file_timeout=10,max_scan_seconds=45,probe=None):
+    """Field-aware, bounded metadata inspection with a checkpoint after each file."""
+    path=Path(destination);records={}
     if path.is_file():
-        try:old={item['path']:item for item in json.loads(path.read_text())}
-        except (OSError,ValueError):pass
-    records=[];seen=set()
-    for root in roots:
-        if not Path(root).is_dir():continue
-        for file in sorted(Path(root).rglob('*.nc')):
-            file=file.resolve()
-            if str(file) in seen:continue
-            seen.add(str(file));stat=file.stat();previous=old.get(str(file))
-            if previous and previous.get('size')==stat.st_size and previous.get('modified_ns')==stat.st_mtime_ns:
-                records.append(previous);continue
-            record=dict(path=str(file),size=stat.st_size,modified_ns=stat.st_mtime_ns,status='unverified')
+        try:records={item['path']:item for item in json.loads(path.read_text())}
+        except (OSError,ValueError,KeyError):pass
+    seen=set();started=time.monotonic();checked=0
+    legacy925=jobs is None or any(job['level_hpa']==925 and job['field'] in ('winds','u','v') for job in jobs)
+    targets={job['valid_time'] for job in jobs} if jobs is not None else None
+    for directory in roots:
+        root=Path(directory)
+        if root.name=='map_cache' and not legacy925:
+            progress(f'Skipping Notebook 35 precipitation/925-hPa cache: not an input to the selected fields. {root}')
+            continue
+        if jobs is not None and root.name=='regional_cache' and root.parent.name=='era5_field_exports':
+            progress('Own regional grids will be looked up directly by job identity; no bulk header scan.')
+            continue
+        progress(f'Checking ERA5 cache folder: {root}')
+        if not root.is_dir():continue
+        # The Notebook 35 cache is flat and contains many IMERG .nc subsets;
+        # only its explicitly named ERA5 entries can be candidates.
+        files=root.glob('era5_*.nc') if root.name=='map_cache' else root.rglob('*.nc')
+        for file in files:
+            remaining=max_scan_seconds-(time.monotonic()-started)
+            if remaining<=0:
+                progress('Cache inspection time limit reached. Remaining files are unverified, not verified absent; saved progress is retained.')
+                field_atomic_json(path,list(records.values()));return list(records.values())
+            key=str(file.absolute())
+            if key in seen:continue
+            seen.add(key);stat=file.stat();previous=records.get(key)
+            if previous and previous.get('size')==stat.st_size and previous.get('modified_ns')==stat.st_mtime_ns and previous.get('status') not in ('probing','read_timeout'):
+                continue
+            checked+=1
+            record=dict(path=key,size=stat.st_size,modified_ns=stat.st_mtime_ns,status='probing')
+            records[key]=record;field_atomic_json(path,list(records.values()))
+            progress(f'Cache header {checked}: {file.name} (maximum {min(per_file_timeout,remaining):.0f}s)')
             try:
-                with xr.open_dataset(file) as ds:
-                    attrs=dict(ds.attrs);source=str(attrs.get('source_store',''))
-                    is35=(file.parent.name=='map_cache' and 'imerg_manual_case_review' in file.parts
-                          and attrs.get('end_hour_utc') and int(attrs.get('mean_hours',0))==1)
-                    trusted='arco-era5' in source or bool(is35)
-                    time=attrs.get('valid_time') or attrs.get('end_hour_utc')
-                    if time is None and 'time' in ds.coords and ds.time.size==1:time=ds.time.values.reshape(-1)[0]
-                    if trusted and time is not None:
-                        product=attrs.get('reference_product','')
-                        record.update(status='compatible_candidate' if product in ('ERA5','ERA5T') else 'unverified_revision',
-                            valid_time=iso_utc(time),variables=list(ds.data_vars),
-                            notebook35=bool(is35),reference_product=attrs.get('reference_product',''),
-                            revision=attrs.get('archive_revision',''))
-                        if record['status']=='unverified_revision':
-                            record['reason']='Timestamp known, but final/preliminary source status was not recorded; not silently relabelled as final ERA5.'
-                    else:record['reason']='No verified ERA5 provenance and exact one-hour timestamp; not guessed from filename.'
+                record.update((probe or _probe_grid_bounded)(file,min(per_file_timeout,remaining)))
+                if targets is not None and record.get('valid_time'):
+                    record['selected_time']=record['valid_time'] in targets
+            except subprocess.TimeoutExpired:record.update(status='read_timeout',reason='Drive header read exceeded the time limit; not treated as a usable cache.')
             except Exception as error:record.update(status='unreadable',reason=f'{type(error).__name__}: {error}')
-            records.append(record)
-    field_atomic_json(path,records)
-    return records
+            records[key]=record;field_atomic_json(path,list(records.values()))
+    field_atomic_json(path,list(records.values()))
+    progress(f'Cache inspection finished: {checked} headers opened; {len(records)} indexed records retained.')
+    return list(records.values())
 
 
 def _normal_spatial(ds):
     return ds.rename({name:new for name,new in (('latitude','lat'),('longitude','lon')) if name in ds})
 
 
-def read_era5_figure_manifests(roots):
+def read_era5_figure_manifests(roots,*,recursive=False,progress=print):
     records=[];seen=set()
     for root in roots:
-        if not Path(root).is_dir():continue
-        for path in Path(root).rglob('figure_manifest.csv'):
-            if path.resolve() in seen:continue
-            seen.add(path.resolve())
+        root=Path(root)
+        progress(f'Checking saved ERA5 figure manifests: {root}')
+        if root.is_file():paths=[root]
+        elif root.is_dir():
+            paths=root.rglob('figure_manifest.csv') if recursive else [root/'figure_manifest.csv',*root.glob('*/figure_manifest.csv')]
+        else:continue
+        for path in paths:
+            if not path.is_file() or path.absolute() in seen:continue
+            seen.add(path.absolute())
+            progress(f'Reading figure index: {path}')
             try:
                 table=pd.read_csv(path);table=table.astype(object).where(table.notna(),'')
                 for row in table.to_dict('records'):
@@ -189,6 +241,8 @@ def _valid_derived_cache(ds,identity,product,revision):
 
 def _cached_field(record,job,spec,identity,product,revision):
     with xr.open_dataset(record['path']) as saved:
+        if saved.attrs.get('reference_product')!=product:raise ValueError('Cached grid product differs from the inspected product.')
+        if product=='ERA5T' and saved.attrs.get('archive_revision')!=revision:raise ValueError('Cached preliminary grid revision changed.')
         if _valid_derived_cache(saved,identity,product,revision):return saved.load()
         if record.get('notebook35'):
             if spec.level!=925 or spec.key not in ('winds','u','v'):
@@ -377,5 +431,7 @@ def run_era5_field_exports(jobs,output_root,grid_index,*,allow_download=True,all
 
 
 if __name__=='__main__':
-    payload=json.loads(Path(sys.argv[1]).read_text())
-    field_atomic_json(Path(sys.argv[2]),export_era5_field_job(**payload))
+    if sys.argv[1]=='--probe-grid':field_atomic_json(Path(sys.argv[3]),_probe_grid_metadata(sys.argv[2]))
+    else:
+        payload=json.loads(Path(sys.argv[1]).read_text())
+        field_atomic_json(Path(sys.argv[2]),export_era5_field_job(**payload))

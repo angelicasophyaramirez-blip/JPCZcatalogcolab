@@ -104,6 +104,12 @@ Drive and reopening existing reports without rebuilding them.
    persists its compact grid/figures/metadata and exits. The manifest is inside
    Notebook 39's standard ERA5 root. Unknown/anomaly/scalar caches are not guessed
    into spatial reference fields. ERA5T revisions are checked before cache reuse.
+   Its planner skips the unrelated Notebook 35 precipitation/925-hPa cache for
+   500-hPa height, reads known figure indexes without a deep folder walk, and
+   checks its own regional grids by exact job identity. Optional older-cache
+   header probes run in isolated processes with per-file timeouts, a scan budget,
+   visible progress and incremental index checkpoints. Deferred files remain
+   explicitly unverified; they are not reported as absent.
 4. Notebook 36's batch now selects divergence at 925 hPa and **height** at 500 hPa
    in metres (not native geopotential in m2/s2). Validate a pilot member before
    enabling its batch. It retains the selected member and its original 1/5/10-day

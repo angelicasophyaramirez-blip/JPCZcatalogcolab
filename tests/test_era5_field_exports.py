@@ -50,6 +50,44 @@ def render(ds,job,pdf,png):
 def forbidden():raise AssertionError('Archive must not be opened for compatible final saved products.')
 
 
+def test_height_planning_skips_unrelated_35_cache_and_direct_job_cache(tmp_path):
+    legacy=tmp_path/'imerg_manual_case_review/map_cache';legacy.mkdir(parents=True)
+    (legacy/'imerg_subset.nc').write_bytes(b'not relevant')
+    (legacy/'era5_old_925.nc').write_bytes(b'not a 500 hPa source')
+    own=tmp_path/'era5_field_exports/regional_cache';own.mkdir(parents=True)
+    (own/'field.nc').write_bytes(b'checked by exact field identity in its worker')
+    messages=[]
+    result=index_era5_grid_caches([legacy,own],tmp_path/'index.json',jobs=[job()],
+        probe=lambda *_:forbidden(),progress=messages.append)
+    assert result==[] and any('Skipping Notebook 35' in message for message in messages)
+    assert any('looked up directly' in message for message in messages)
+
+
+def test_header_timeout_is_checkpointed_and_other_files_continue(tmp_path):
+    import subprocess
+    root=tmp_path/'old';root.mkdir()
+    for name in ('a.nc','b.nc'):(root/name).write_bytes(b'fixture')
+    index_path=tmp_path/'index.json';called=[]
+    def probe(path,timeout):
+        called.append((path.name,timeout))
+        current=json.loads(index_path.read_text())
+        assert any(row['path']==str(path.absolute()) and row['status']=='probing' for row in current)
+        if path.name=='a.nc':raise subprocess.TimeoutExpired('header',timeout)
+        return dict(status='compatible_candidate',reference_product='ERA5',valid_time=job()['valid_time'])
+    result=index_era5_grid_caches([root],index_path,probe=probe,progress=lambda _:None,per_file_timeout=2)
+    assert len(called)==2 and all(timeout<=2 for _,timeout in called)
+    assert {row['status'] for row in result}=={'read_timeout','compatible_candidate'}
+    assert json.loads(index_path.read_text())==result
+
+
+def test_figure_lookup_does_not_walk_every_cache_subdirectory(tmp_path,monkeypatch):
+    root=tmp_path/'root';folder=root/'era5_field_exports';folder.mkdir(parents=True)
+    pd.DataFrame([dict(source='ERA5',figure='map.pdf')]).to_csv(folder/'figure_manifest.csv',index=False)
+    monkeypatch.setattr(Path,'rglob',lambda *_args,**_kwargs:forbidden())
+    result=read_era5_figure_manifests([root],progress=lambda _:None)
+    assert len(result)==1 and result[0]['figure']==str(folder/'map.pdf')
+
+
 def test_final_export_and_redraw_reuse_without_archive(tmp_path):
     task=job();calls=[]
     def opener():calls.append(1);return source(task)

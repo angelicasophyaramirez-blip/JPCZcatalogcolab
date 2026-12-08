@@ -103,17 +103,20 @@ INCLUDE_WN2_MATCHED_TIME=True
 ALLOW_DOWNLOAD_MISSING=True  # False reports gaps and uses compatible saved grids/figures only.
 ALLOW_ERA5T=True
 MAX_JOBS_PER_RUN=None
+CACHE_SCAN_SECONDS=45  # Bounded inspection of optional older caches; own grids are checked directly per job.
+CACHE_HEADER_TIMEOUT_SECONDS=10
 ERA5_CACHE_ROOTS=[
     DRIVE_ROOT/'imerg_manual_case_review/map_cache',
     OUTPUT_ROOT/'regional_cache',
     DRIVE_ROOT/'era5_cache', DRIVE_ROOT/'era5_snapshots',
 ]
 # Add other known ERA5 NetCDF cache folders here; provenance/time/units must match.
-EXTRA_FIGURE_ROOTS=[]  # Existing figure_manifest.csv folders outside the standard root.
+EXTRA_FIGURE_ROOTS=[]  # Exact existing figure_manifest.csv files/folders outside the standard roots; no deep Drive scan.
 ''','era5-fields-config'),
 cell('code',bootstrap,'era5-fields-helpers'),
 cell('code','''
 # 4 - Plan jobs and inspect saved Drive caches before retrieval
+print('Reading the catalog and planning selected field/time jobs...',flush=True)
 catalog=pd.read_csv(CATALOG_PATH)
 peaks=pd.to_datetime(catalog.event_peak,utc=True)
 if STUDY_START_UTC:catalog=catalog.loc[peaks>=pd.to_datetime(STUDY_START_UTC,utc=True)].copy()
@@ -124,11 +127,16 @@ if EVENT_LIMIT is not None:catalog=catalog.head(EVENT_LIMIT).copy()
 OUTPUT_ROOT.mkdir(parents=True,exist_ok=True)
 jobs=era5_export_plan(catalog,FIELDS,domain=DOMAIN,offsets=PEAK_OFFSETS,
     include_verification_target=INCLUDE_WN2_MATCHED_TIME)
-grid_index=index_era5_grid_caches(ERA5_CACHE_ROOTS,OUTPUT_ROOT/'drive_grid_cache_index.json')
-existing_figures=read_era5_figure_manifests([DRIVE_ROOT/'imerg_manual_case_review',*EXTRA_FIGURE_ROOTS])
-print('Catalog events:',len(catalog),'| field/time jobs:',len(jobs))
+print('Catalog events:',len(catalog),'| field/time jobs:',len(jobs),flush=True)
+print('Reading known saved-figure indexes (no recursive precipitation-cache scan)...',flush=True)
+existing_figures=read_era5_figure_manifests([OUTPUT_ROOT,DRIVE_ROOT/'imerg_manual_case_review',*EXTRA_FIGURE_ROOTS],
+    progress=lambda message:print(message,flush=True))
+grid_index=index_era5_grid_caches(ERA5_CACHE_ROOTS,OUTPUT_ROOT/'drive_grid_cache_index.json',jobs=jobs,
+    max_scan_seconds=globals().get('CACHE_SCAN_SECONDS',45),
+    per_file_timeout=globals().get('CACHE_HEADER_TIMEOUT_SECONDS',10),
+    progress=lambda message:print(message,flush=True))
 print('Grid cache entries:',len(grid_index),'| existing ERA5 figure records:',len(existing_figures))
-display(pd.DataFrame(grid_index))
+display(pd.DataFrame(grid_index).head(30))
 display(pd.DataFrame(jobs)[['event_number','field','level_hpa','valid_time','time_role','offset_hours']])
 print('No weather fields have been retrieved by this planning cell.')
 ''','era5-fields-plan'),
