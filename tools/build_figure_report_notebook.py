@@ -227,10 +227,10 @@ for item in cells:
         1. **Full-catalog manual review:** every catalog event in chronological order,
            with intact Notebook 35 figures at -12 h, peak and +12 h. Includes IMERG,
            satellite imagery and ERA5 reanalysis. No WN2 date/eligibility restriction.
-        2. **WN2 casebook:** the saved Notebook 37 verification cohort (currently 39
-           cases until refreshed), with peak observational/reanalysis context, saved
-           Notebook 36 forecast maps, verified composites, shared ranks/CRPSS and
-           each event's CDFs. Statistics appear once per category. Union remains off.
+        2. **WN2 casebook:** the saved Notebook 37 verification cohort, with peak
+           observational/reanalysis context first, then each field's saved Notebook
+           36 maps, verified composites, shared ranks/CRPSS and individual CDFs together.
+           Shared statistics appear once per category. Union remains off.
 
         Notebook 36's selected member, field, level, lead, initialization and target
         remain explicit. Those maps are not 64-member ensemble means. All saved
@@ -299,9 +299,12 @@ cells.extend([
     This is the default integrated report. It uses **the exact events in Notebook
     37's saved CDF index**, not every event in the full catalog. Each event has:
     a) intact peak physical figures (including precipitation/satellite panels),
-    b) saved Notebook 36 field maps with their member/lead/target metadata,
-    c) matching saved composites, the regional group statistics, and
-    d) that event's CRPS/CDF figures. **Combined union is off by default**;
+    b) one field at a time: saved Notebook 36 maps, matching composites, that
+    field's regional group statistics and that event's CRPS/CDF pages. Divergence
+    at 925 hPa precedes height at 500 hPa; other saved fields follow. Statistics
+    immediately follow their field's map set, on full-size readable pages.
+    Observation/ERA5 pages remain at the front, with the intact Notebook 35
+    overview before additional ERA5 field maps. **Combined union is off by default**;
     JPCZ polygon and Coastal wedge remain included. The switch only controls
     saved report pages: this notebook never retrieves spatial data or calculates
     weather fields, including union means. Notebook 37's optional union stages

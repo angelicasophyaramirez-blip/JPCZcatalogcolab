@@ -6,6 +6,7 @@ identity is the three catalog timestamps, not a mutable event number.
 from io import BytesIO
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -165,7 +166,7 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
                               required_physical_fields=(('divergence',925),('height',500)),
                               selected_event_keys=None, include_combined_union=True,
                               wn2_fields=None, required_wn2_fields=(), progress=print):
-    """a) peak figures; b) matching composites; c) group context; d) case CDFs.
+    """Observation/ERA5 context first, then maps and saved statistics per field.
 
     Matching composites require event_group and either sample_keys (a JSON list)
     or sample_signature. Existing composite files with unknown samples stay in
@@ -221,7 +222,9 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
                           &(pd.to_numeric(data.offset_hours,errors='coerce').eq(0)
                             |roles.eq('verification_target'))].copy() if len(data) else data
         if len(physical):
-            physical=physical.drop_duplicates('figure').sort_values(['field','level_hpa'])
+            physical=physical.drop_duplicates('figure').copy()
+            physical['_overview']=~physical.get('kind',pd.Series('',index=physical.index)).eq('notebook35_six_panel')
+            physical=physical.sort_values(['_overview','field','level_hpa']).drop(columns='_overview')
             for row in physical.to_dict('records'):
                 audit.append(dict(event_number=number,section='physical',figure=row['figure'],
                                   status='saved' if Path(row['figure']).is_file() else 'missing_file'))
@@ -255,6 +258,22 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
             audit.append(dict(event_number=number,section='composite',figure=str(file),status=status))
             if status=='saved':matching.append((file,row))
         context_pages=summary_index.loc[~summary_index.title.str.startswith('Collective assessment'),'page'].astype(int).tolist()
+        # Field identity comes from saved metadata; never infer units/levels from a file name.
+        def field_key(record, level_name):
+            field=str(record.get('field','')).strip()
+            level=pd.to_numeric(record.get(level_name),errors='coerce')
+            return (field,int(level)) if field and pd.notna(level) and float(level).is_integer() else None
+        context_by_field={}
+        for row in summary_index.to_dict('records'):
+            match=re.match(r'^([a-z_]+) (\d+) hPa \|',str(row['title']))
+            if match:context_by_field.setdefault((match[1],int(match[2])),[]).append(int(row['page']))
+        composite_keys=[field_key(row,'pressure_hpa' if 'pressure_hpa' in row else 'level_hpa') for _,row in matching]
+        field_keys={field_key(row,'level_hpa') for row in forecasts.to_dict('records')}
+        field_keys.update(field_key(row,'pressure_hpa') for row in cdfs.to_dict('records'))
+        field_keys.update(context_by_field)
+        field_keys.update(composite_keys)
+        field_keys.discard(None)
+        field_keys=sorted(field_keys,key=lambda value:((0 if value==('divergence',925) else 1 if value==('height',500) else 2),value))
         include_context=context_placement=='per_event' or group not in category_context
         token=hashlib.sha256(key.encode()).hexdigest()[:12]
         stem=out/'events'/f'event_{number:04d}_{token}';stem.parent.mkdir(exist_ok=True)
@@ -262,11 +281,12 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
         # Preserve scalar types without pandas' deprecated object-array downcast.
         physical_records=physical.astype(object).where(physical.notna(),'').to_dict('records')
         forecast_records=forecasts.astype(object).where(forecasts.notna(),'').to_dict('records')
-        signature=hashlib.sha256(json.dumps(dict(version=3,event=key,group=group,physical=physical_records,
+        signature=hashlib.sha256(json.dumps(dict(version=4,event=key,group=group,physical=physical_records,
             forecasts=forecast_records,forecast_files=[_casebook_stamp(p) for p in forecasts.get('figure',[])],
-            files=[_casebook_stamp(p) for p in physical.get('figure',[])],composites=[_casebook_stamp(p) for p,_ in matching],
+            files=[_casebook_stamp(p) for p in physical.get('figure',[])],composites=[(_casebook_stamp(p),row) for p,row in matching],
             context=_casebook_stamp(summary) if include_context else None,
-            cdfs=[_casebook_stamp(p) for p in cdfs.pdf],context_pages=context_pages if include_context else [],
+            cdfs=[_casebook_stamp(p) for p in cdfs.pdf],cdf_fields=cdfs.to_dict('records'),
+            context_pages=context_pages if include_context else [],field_order=field_keys,
             include_combined_union=include_combined_union,required=list(required_physical_fields),
             required_wn2=list(required_wn2_fields)),sort_keys=True,default=str).encode()).hexdigest()
         reuse=False
@@ -291,7 +311,7 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
                 f"Catalog peak: {event['event_peak']} UTC. Physical pages retain their actual source timestamps.",
                 'Statistical verification target: '+(' | '.join(times) if times else 'see the saved CDF source labels'),
                 'Sources: Notebook 35 = IMERG/MODIS observations + ERA5 reanalysis; Notebook 36 = WN2 forecast maps.',
-                'Order: peak reference; saved WN2 field maps; matching composites; shared statistics; individual CRPS/CDFs.',
+                'Order: observation/ERA5 context first; then each WN2 field with its matching composites, shared statistics and case CRPS/CDFs.',
                 'Group statistics repeat the common sample; they are NOT recalculated from this individual case.',
                 'Notebook 37 uses an onset-aligned verification target. Peak maps and verification targets are not assumed simultaneous.',
                 'Missing physical exports: '+(', '.join(missing) or 'none requested')+' | Missing WN2 fields: '+(', '.join(missing_wn2) or 'none requested'),
@@ -316,8 +336,6 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
                     raise ValueError('WN2 figure initialization plus lead does not match its valid time.')
                 if times and valid not in set(pd.to_datetime(times,utc=True)):
                     raise ValueError('Saved WN2 map target differs from this case\'s verification target. Review its metadata.')
-                _append_saved_asset(writer,row['figure'],
-                    f"WN2 forecast | {row['field']} {row['level_hpa']} hPa | member {row['member']} | {float(row['lead_hours'])/24:g} d | valid {row['valid_time']}")
             if missing_wn2:
                 writer.add_page(_casebook_text('WN2 field maps not exported yet',[
                     'Missing requested map fields: '+', '.join(missing_wn2),
@@ -325,18 +343,40 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
                     'Notebook 36 maps represent the explicitly selected member, not a 64-member ensemble mean.',
                     'A saved map is separate from a verification statistic: Notebook 37 must evaluate that field to add its ranks/CRPS/CRPSS.',
                     'No replacement forecast was downloaded or calculated by this collector.']))
-            for file,row in matching:
-                _append_saved_asset(writer,file,f"b) Matching composite | {row['event_group']} | {row.get('field','saved field')}")
-            if include_context:
-                writer.add_page(_casebook_text('c) Group-level forecast context',[
-                    'The following regional pages describe the common set of events, including this case. They are not case-specific rank histograms.',
-                    ('JPCZ polygon and Coastal wedge are included. Combined union is enabled when available.' if include_combined_union
-                     else 'JPCZ polygon and Coastal wedge are included. Combined union is off for this report.'),
-                    'Ranks and CRPSS are primary. Any Brier/ROC entries remain exploratory because the binary threshold has not been physically justified.']))
-                source=PdfReader(summary)
-                for page in context_pages:writer.add_page(source.pages[page-1])
-            for row in cdfs.to_dict('records'):
-                _append_saved_asset(writer,row['pdf'],f"d) Event CRPS/CDF | {row['field']} {row['pressure_hpa']} hPa | {row['polygon']}")
+            # Preserve verified general composites, but do not attach them to an invented field/level.
+            for (file,row),identity in zip(matching,composite_keys):
+                if identity is None:
+                    _append_saved_asset(writer,file,f"Matching composite | {row['event_group']} | {row.get('field','saved field')}")
+            context_heading_written=False
+            source=PdfReader(summary) if include_context else None
+            for field,level in field_keys:
+                field_start=len(writer.pages)
+                field_forecasts=[row for row in forecast_records if field_key(row,'level_hpa')==(field,level)]
+                field_cdfs=[row for row in cdfs.to_dict('records') if field_key(row,'pressure_hpa')==(field,level)]
+                for row in field_forecasts:
+                    _append_saved_asset(writer,row['figure'],
+                        f"WN2 forecast | {field} {level} hPa | member {row['member']} | {float(row['lead_hours'])/24:g} d | valid {row['valid_time']}")
+                for (file,row),identity in zip(matching,composite_keys):
+                    if identity==(field,level):
+                        _append_saved_asset(writer,file,f"Matching composite | {row['event_group']} | {field} {level} hPa")
+                if include_context and context_by_field.get((field,level)):
+                    if not context_heading_written:
+                        writer.add_page(_casebook_text('Group-level forecast context',[
+                            'Each field is followed by its matching regional statistics and case CDFs. Shared statistics describe the common sample, not one event.',
+                            ('JPCZ polygon and Coastal wedge are included. Combined union is enabled when available.' if include_combined_union
+                             else 'JPCZ polygon and Coastal wedge are included. Combined union is off for this report.'),
+                            'Ranks and CRPSS are primary. Binary Brier/ROC entries remain exploratory. Fields without a binary threshold retain continuous scores only.']))
+                        context_heading_written=True
+                    for page in context_by_field[(field,level)]:writer.add_page(source.pages[page-1])
+                for row in field_cdfs:
+                    _append_saved_asset(writer,row['pdf'],f"Event CRPS/CDF | {field} {level} hPa | {row['polygon']}")
+                if field_forecasts and not field_cdfs:
+                    writer.add_page(_casebook_text(f'{field} {level} hPa | case statistics unavailable',[
+                        'Saved WN2 maps exist, but no matching case CRPS/CDF was exported by Notebook 37.',
+                        'Run verification and section 9 in Notebook 37 for this field, then rebuild Notebook 39 from Drive.',
+                        'Single-member maps do not supply all-member scores. No statistics or replacement fields were calculated here.']))
+                if len(writer.pages)>field_start:
+                    writer.add_outline_item(f'{field} {level} hPa | maps and verification',field_start)
             temporary=pdf.with_suffix('.tmp.pdf')
             with temporary.open('wb') as stream:writer.write(stream)
             temporary.replace(pdf);writer.close()

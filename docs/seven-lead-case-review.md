@@ -86,10 +86,12 @@ The WN2 product joins exactly the events in Notebook 37's CDF index:
 
 1. Saved physical figures at the catalog peak, keeping Notebook 35's full cloud,
    precipitation and circulation overview intact.
-2. Saved Notebook 36 maps for every discovered field, level, member and lead.
-3. Matching saved composites with documented sample membership.
-4. The group-level regional statistics, explicitly labelled as group context.
-5. The individual event's CRPS/CDF pages for each saved verification field/region.
+2. Each field's saved Notebook 36 maps, matching field/level composites,
+   group-level regional statistics and individual event CRPS/CDF pages together.
+   Divergence at 925 hPa precedes height at 500 hPa, then other saved fields.
+   Source pages keep their readable full size and are bookmarked by field.
+   A map with no corresponding case-score export gets an explicit missing-statistics
+   page. Height statistics never get attached to divergence maps or vice versa.
 
 Peak physical maps are not relabelled as simultaneous with Notebook 37's
 onset-aligned verification target. Group histograms are not recalculated from a

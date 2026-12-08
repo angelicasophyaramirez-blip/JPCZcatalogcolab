@@ -128,6 +128,41 @@ def test_short_default_retains_cases_and_replaces_repeated_cached_context(tmp_pa
     assert pd.read_csv(destination/'casebook_event_index.csv').status.eq('cached').all()
 
 
+def test_observations_lead_then_each_field_maps_statistics_and_case_cdfs(tmp_path):
+    event=dict(event_number=242,event_start='2023-01-23T19:00Z',event_end='2023-01-24T08:00Z',
+               event_peak='2023-01-24T02:00Z')
+    key='|'.join(event[name] for name in ('event_start','event_end','event_peak'))
+    assessment=tmp_path/'assessment';assessment.mkdir()
+    writer=PdfWriter();summary_rows=[];cdfs=[];assets=[]
+    for page,(field,level) in enumerate((('divergence',925),('height',500)),1):
+        stats=assessment/f'{field}_stats.pdf';pdf(stats,f'GROUP STATISTICS {field}')
+        writer.append(PdfReader(stats))
+        summary_rows.append(dict(page=page,title=f'{field} {level} hPa | Coastal wedge | 5 days'))
+        cdf=assessment/f'{field}_cdf.pdf';pdf(cdf,f'CASE CDF {field}')
+        cdfs.append(dict(review_key=key,event_group='Vortex',field=field,pressure_hpa=level,
+                         polygon='Coastal wedge',pdf=str(cdf),valid_time_utc='2023-01-23T18:00Z'))
+        forecast=tmp_path/f'{field}_map.pdf';pdf(forecast,f'WN2 MAP {field}')
+        assets.append(dict(event_key=key,source='WN2',field=field,level_hpa=level,member='0',lead_hours=24,
+            valid_time='2023-01-23T18:00Z',init_time='2023-01-22T18:00Z',figure=str(forecast),offset_hours=None))
+    summary=assessment/'collective_summary.pdf';writer.write(summary);writer.close()
+    pd.DataFrame(summary_rows).to_csv(assessment/'summary_page_index.csv',index=False)
+    pd.DataFrame(cdfs).to_csv(assessment/'event_cdf_page_index.csv',index=False)
+    for field,kind,label in (('height','standalone','ERA5 HEIGHT REFERENCE'),
+                             ('divergence','notebook35_six_panel','OBSERVATION IMERG SATELLITE ERA5')):
+        reference=tmp_path/f'{kind}.pdf';pdf(reference,label)
+        assets.append(dict(event_key=key,source='ERA5',field=field,level_hpa=500 if field=='height' else 925,
+            kind=kind,offset_hours=0,valid_time=event['event_peak'],figure=str(reference)))
+    result=build_integrated_casebook(pd.DataFrame([event]),pd.DataFrame(assets),{'summary_pdf':summary},
+        tmp_path/'report',include_combined_union=False,progress=lambda _:None)
+    pages=[p.extract_text() for p in PdfReader(result['pdf']).pages]
+    tokens=['OBSERVATION IMERG SATELLITE ERA5','ERA5 HEIGHT REFERENCE','WN2 MAP divergence',
+            'GROUP STATISTICS divergence','CASE CDF divergence','WN2 MAP height',
+            'GROUP STATISTICS height','CASE CDF height']
+    positions=[next(i for i,page in enumerate(pages) if token in page) for token in tokens]
+    assert positions==sorted(positions) and len(set(positions))==len(positions)
+    assert result['weather_retrieved'] is False and result['statistics_recomputed'] is False
+
+
 def test_union_switch_filters_context_cdfs_composites_and_invalidates_cache(tmp_path):
     catalog=pd.DataFrame([dict(event_number=242,event_start='2023-01-23T19:00Z',
         event_end='2023-01-24T08:00Z',event_peak='2023-01-24T02:00Z')])
