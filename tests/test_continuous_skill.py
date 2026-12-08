@@ -97,6 +97,41 @@ def test_reference_preview_and_resume_never_repeat_completed_reads(tmp_path):
         c.build_saved_climatology(schedule, destination, changed, v.DIVERGENCE_SPEC)
 
 
+def test_height_reference_reuses_only_matching_field_and_scores_in_metres(tmp_path):
+    import json
+    schedule, calculation, definition, _, job = reference_inputs(tmp_path)
+    c.build_saved_climatology(schedule, tmp_path/'climatology/divergence', definition,
+        v.DIVERGENCE_SPEC, download_missing=True, limit=None, job_runner=job, progress=lambda _: None)
+    height = a.FIELD_PRESETS['height']
+    height_calculation = v.checkpoint_identity(type('Archive', (), {'root':'synthetic', 'overrides':{}})(), height)
+    height_definition, _ = c.climatology_definition(schedule, height_calculation,
+        kind='Historical JPCZ cases', start='2000-01-01', end='2022-01-01')
+    def height_job(kind, payload):
+        assert payload['spec']['key'] == 'height' and payload['spec']['level'] == 500
+        return dict(valid_time=payload['valid_time'], source_store=v.ERA5_STORE, reference_product='ERA5',
+                    values={region: (5000. if '2001' in payload['valid_time'] else 5400.) for region in v.POLYGONS})
+    saved = tmp_path/'climatology/older_height'
+    c.build_saved_climatology(schedule, saved, height_definition, height,
+        download_missing=True, limit=None, job_runner=height_job, progress=lambda _: None)
+    folders, audit = c.compatible_reference_folders(tmp_path, height_definition)
+    assert folders == [saved] and audit.compatible.sum() == 1
+    destination = tmp_path/'climatology/current_height'
+    status = c.build_saved_climatology(schedule, destination, height_definition, height,
+        reusable_reference_folders=folders, download_missing=True,
+        job_runner=lambda *args: pytest.fail('Saved height targets were downloaded again'), progress=lambda _: None)
+    assert status['complete']
+    model = scores().assign(field='height', field_title=height.title, pressure_hpa=500, units='m',
+                            era5_value=5200., crps=50.)
+    settings = json.loads((destination/'reference_settings.json').read_text())
+    reference = pd.read_csv(destination/'reference_values.csv')
+    cases, summary = s.matched_climatology_skill(model, reference, settings, height_calculation)
+    np.testing.assert_allclose(cases.reference_crps, 100.)
+    np.testing.assert_allclose(summary.crpss_percent, 50.)
+    assert summary.units.eq('m').all()
+    with pytest.raises(ValueError, match='pressure'):
+        s.matched_climatology_skill(model, reference, settings, calculation)
+
+
 def test_reference_failure_is_pending_and_skill_cannot_use_partial_values(tmp_path):
     schedule, calculation, definition, _, job = reference_inputs(tmp_path)
     def runner(kind, payload):

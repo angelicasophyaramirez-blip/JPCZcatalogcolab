@@ -19,9 +19,22 @@ The original `.../catalog/` three-lead files are retained. Physical checkpoint
 identities do not depend on the set of requested leads, allowing exact reuse.
 Notebook 36 retains its existing map defaults.
 
-After retrieval, set `LOAD_SAVED_RESULTS_ONLY=True` for report-only work. Historical
-climatology retrieval and the independent winter schedule remain off; compatible
-saved reference targets are reopened. The old polygon means cannot reconstruct
+The default fields are signed 925-hPa divergence and 500-hPa geopotential height
+in metres, each using all 64 members. Height has no binary threshold: rank
+histograms, case/mean CRPS, matched-reference CRPSS and CDFs are produced without
+height reliability, Brier or ROC diagrams. Each field keeps its own common-event
+sample, units and results; compare event counts before comparing field summaries.
+Height results live under `catalog/fields/height_500hpa/`.
+
+After retrieval, set `LOAD_SAVED_RESULTS_ONLY=True` for report-only work. With it
+False, section 5c now resumes the historical-event ERA5 reference for both fields,
+checking compatible saved reference folders and target checkpoints first. The
+default is all remaining targets, one bounded worker at a time; set
+`REFERENCE_CASES_PER_RUN=25` to stop after a smaller batch. Set
+`BUILD_MISSING_REFERENCE=False` for a cache-only preview. Height needs its own
+matching reference, not divergence scalar values. An incomplete reference stays
+unavailable in CRPSS. The independent winter schedule and union remain off.
+The old polygon means cannot reconstruct
 a union mean, but previously completed union checkpoints remain reusable.
 
 Section 9 retains the regional, per-lead slide layout and statistics table, with
@@ -117,10 +130,11 @@ Drive and reopening existing reports without rebuilding them.
 5. Refresh Notebook 37 in Catalog mode with an open study end and
    `LOAD_SAVED_RESULTS_ONLY=False` to resume missing inputs for new events.
    Union stages remain off; then regenerate section 9. The sample count can change.
-   Height maps alone do not require height verification. To evaluate height too,
-   uncomment its `VERIFY_FIELDS` entry (`threshold=None`); this needs actual
-   forecast/ERA5 pairs and a matching reference for height CRPSS. Reference
-   retrieval remains off by default and unavailable scores stay unavailable.
+   Height verification is enabled alongside divergence (`threshold=None`). Missing
+   all-member height forecasts and exact-time ERA5 pairs are retrieved; Notebook
+   36's single-member map exports do not replace those inputs. Section 5c resumes
+   the matching historical height reference for CRPSS. Saved-only mode performs
+   no missing-field or reference retrieval.
 6. Run Notebook 39 to collect the refreshed saved outputs into the two books.
 
 `figure_manifest.csv` adds existing height, geopotential, PV or wind figures when

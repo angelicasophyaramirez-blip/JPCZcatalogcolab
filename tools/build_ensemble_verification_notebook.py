@@ -61,8 +61,9 @@ cells = [
     # Notebook 37 · WeatherNext 2 JPCZ ensemble verification
 
     Compare **vortex-associated versus non-vortex-associated JPCZ events**, using **all 64
-    WN2 members** and ERA5 at **1, 3, 5, 7, 8, 9, and 10 days**. Start with **925-hPa signed horizontal
-    divergence**; negative values indicate convergence. The observed event categories come
+    WN2 members** and ERA5 at **1, 3, 5, 7, 8, 9, and 10 days**, for **925-hPa signed horizontal
+    divergence** and **500-hPa geopotential height (metres)**. Negative divergence indicates
+    convergence. The observed event categories come
     from Notebook 35's existing completed vortex screen; unchecked cases remain **Unknown**.
 
     The **JPCZ polygon and coastal wedge are spatial averaging regions, not event types**.
@@ -77,11 +78,14 @@ cells = [
     `LOAD_SAVED_RESULTS_ONLY=False` resumes missing source values; it does not
     discard completed 1/5/10-day checkpoints. New result tables are written under
     `lead_sets/days_1_3_5_7_8_9_10/`, preserving the old three-lead report folder.
-    The union stage follows the same saved-only/resume setting. Historical
-    reference downloads and the independent winter schedule remain off.
+    Union remains off. Section 5c resumes the matching historical-event ERA5 reference
+    for each field, checking compatible saved targets before retrieving missing ones.
+    Height needs its own reference; divergence values cannot supply height climatology.
+    The independent all-winter schedule remains off.
 
     **After retrieval:** set `LOAD_SAVED_RESULTS_ONLY=True` to redraw only saved
-    tables. To refresh CRPSS alone after a restart, run setup through 3d, then 8b.
+    tables. Section 5c also stays saved-only in that mode. To refresh original-region
+    CRPSS after a restart, run setup through 3d, load the saved fields in 4–5, then 5c–5d.
     Section 9 can run independently after mounting Drive. It writes a compact
     primary PDF with ranks and CRPSS first; case CDF pages and other diagnostic
     visualizations are preserved separately. Notebook 39 joins saved physical
@@ -97,7 +101,9 @@ cells = [
     checkpoints allow each completed ERA5 target and forecast lead to be reused after a
     runtime disconnect.
 
-    The default batch is divergence only. Section 3a's `VERIFY_FIELDS` also accepts native
+    The default batch verifies divergence and height separately. Height has no binary
+    threshold: it gets ranks, CRPS, CRPSS and case CDFs, without reliability/Brier/ROC.
+    Section 3a's `VERIFY_FIELDS` also accepts native
     **u/v components**, wind speed derived from them, geopotential, and geopotential height
     and **Ertel PV** at a chosen pressure level. Each selection keeps its own units, ranks and diagrams.
     Set `LOAD_SAVED_RESULTS_ONLY = True` after retrieval to rebuild reports from Drive
@@ -174,10 +180,10 @@ cells = [
     STUDY_END_UTC = ''  # @param {type:"string"} # Optional exclusive UTC date.
     ALLOW_ERA5T = True  # Use and label preliminary references; refresh them on every rerun.
     VERIFY_LEAD_DAYS = [1, 3, 5, 7, 8, 9, 10]
-    LOAD_SAVED_RESULTS_ONLY = False  # Resume only missing inputs for the new leads. True = saved tables only.
+    LOAD_SAVED_RESULTS_ONLY = False  # Resume missing inputs for either field. True = saved tables only.
     VERIFY_FIELDS = [
         {'field':'divergence', 'level':925, 'threshold':-2.0, 'direction':'less'},
-        # {'field':'height', 'level':500, 'threshold':None, 'direction':'less'},  # Optional height verification; maps alone are exported by Notebook 36.
+        {'field':'height', 'level':500, 'threshold':None, 'direction':'less'},  # All 64 members; continuous scores in metres.
         # {'field':'ertel_pv', 'level':500, 'threshold':None, 'direction':'greater'},
     ]
     # Other supported fields: 'u', 'v', 'winds' (speed derived from u/v), 'geopotential', 'height', 'ertel_pv'.
@@ -185,7 +191,7 @@ cells = [
     # Choose a PV reliability threshold from the separate scientific analysis; None avoids inventing one.
     DISPLAY_EVENT_GROUPS = ['Vortex', 'Non-vortex']  # Optional: add 'All' or 'Unknown'. Both are always saved.
     # Each gets separate ranks, units, checkpoints, and plots. Add a threshold in that field's
-    # displayed units before using reliability diagrams; None exports ranks/values only.
+    # displayed units before using reliability diagrams; None keeps continuous scores/ranks/CDFs only.
     RUN_OVERRIDES = {}
     """),
     cell("code", "# @title 3b · Load WeatherNext archive helpers (in this notebook)\n" + atlas
@@ -407,9 +413,10 @@ cells = [
     This does not establish independence of WN2's own training data; checkpoint provenance
     remains a separate requirement.
 
-    Preview is the default. It reuses saved ERA5 targets and reports how many are missing.
-    For a new reference only, set `BUILD_MISSING_REFERENCE = True` and run in resumable
-    batches. This retrieves **ERA5 only**, one target in a bounded worker, and saves each
+    With `LOAD_SAVED_RESULTS_ONLY=False`, this resumes each field's missing historical
+    reference targets. Compatible saved reference folders and exact target checkpoints
+    are checked first. Set `BUILD_MISSING_REFERENCE=False` for a preview without retrieval.
+    This retrieves **ERA5 only**, one target in a bounded worker, and saves each
     completed result immediately. WN2 inputs, event scores and forecast checkpoints stay
     unchanged. Completed targets are skipped on restart; failures are listed explicitly.
     `REFERENCE_CASES_PER_RUN = None` processes all remaining targets. All-winter sampling
@@ -420,8 +427,8 @@ cells = [
     CLIMATOLOGY_KIND = 'Historical JPCZ cases'  # @param ["Historical JPCZ cases", "All winter conditions"]
     REFERENCE_START_UTC = '2000-01-01'  # @param {type:"date"}
     REFERENCE_END_UTC = '2022-01-01'  # @param {type:"date"} # Exclusive: covers through 2021.
-    BUILD_MISSING_REFERENCE = False  # @param {type:"boolean"}
-    REFERENCE_CASES_PER_RUN = 25  # None = all remaining targets; failed targets retry next run.
+    BUILD_MISSING_REFERENCE = not LOAD_SAVED_RESULTS_ONLY  # False = cache check only; True = resume missing ERA5 targets.
+    REFERENCE_CASES_PER_RUN = None  # All remaining targets; use 25 to pause after a smaller resumable batch.
     _reference_schedule = climatology_schedule(CATALOG_PATH, kind=CLIMATOLOGY_KIND,
         start=REFERENCE_START_UTC, end=REFERENCE_END_UTC)
     climatology_folders = {}
@@ -433,12 +440,16 @@ cells = [
             raise ValueError('Reference period overlaps evaluated forecast initializations. Choose an earlier reference end.')
         _folder = OUTPUT_DIR/'climatology'/(_run['id']+'_'+_signature)
         climatology_folders[_run['id']] = _folder
+        _reusable, _reuse_audit = compatible_reference_folders(OUTPUT_DIR, _definition)
+        _folder.mkdir(parents=True, exist_ok=True)
+        _reuse_audit.to_csv(_folder/'drive_reference_reuse_audit.csv', index=False)
         _shared_signature = hashlib.sha256(json.dumps(_run['settings'], sort_keys=True).encode()).hexdigest()[:16]
         print(_run['id'], ':', len(_reference_schedule), 'frozen reference targets;', _folder)
         _reference_status = build_saved_climatology(_reference_schedule, _folder, _definition, _run['spec'],
             job_runner=make_forecast_job_runner(archive) if BUILD_MISSING_REFERENCE else None,
             download_missing=BUILD_MISSING_REFERENCE, limit=REFERENCE_CASES_PER_RUN,
-            shared_reference_cache=OUTPUT_DIR/'checkpoints'/_shared_signature)
+            shared_reference_cache=OUTPUT_DIR/'checkpoints'/_shared_signature,
+            reusable_reference_folders=_reusable)
         print('Status:', _reference_status['completed_targets'], '/', _reference_status['expected_targets'])
     """),
     cell("markdown", """

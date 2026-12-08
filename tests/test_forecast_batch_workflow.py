@@ -182,6 +182,30 @@ def test_saved_only_collection_keeps_all_values_in_one_sheet_and_never_calls_arc
     assert len(combined)==390
 
 
+def test_height_without_binary_threshold_exports_group_ranks(tmp_path, monkeypatch):
+    catalog, archive, reference = synthetic_inputs()
+    spec = replace(atlas.FIELD_PRESETS['height'], level=500)
+    tables, settings = verification.run_ensemble_verification(catalog, archive, tmp_path,
+        era5_reader=lambda: reference, spec=spec, progress=lambda _: None)
+    tables['case_ranks']['vortex_classification'] = 'Vortex'
+    tables['case_ranks']['vortex_scan_status'] = 'complete'
+    def forbidden(*args, **kwargs):
+        pytest.fail('A continuous-only height run must not calculate binary probabilities')
+    monkeypatch.setattr(workflow, 'reliability_probabilities', forbidden)
+    run = dict(id='height_500hpa', config={'threshold': None}, tables=tables,
+               settings=settings, directory=tmp_path/'height')
+    assert workflow.export_field_reliability([run], n_bins=5) == []
+    for group in ('all', 'vortex'):
+        folder = tmp_path/'height/event_conditioned'/group
+        counts = pd.read_csv(folder/'rank_histograms_counts.csv')
+        assert not counts.empty
+        assert (folder/'rank_histograms.pdf').is_file()
+        assert not (folder/'reliability_probabilities.csv').exists()
+    scores = verification.continuous_ranked_scores(tables)
+    assert scores.field.eq('height').all() and scores.units.eq('m').all()
+    assert scores.crps.ge(0).all()
+
+
 def test_notebook37_saved_native_wind_run_displays_and_keeps_base_directory(tmp_path):
     """Exercise the user-facing run cell for u, including a repeat run after settings edits."""
     import json

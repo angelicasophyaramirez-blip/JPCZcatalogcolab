@@ -252,20 +252,21 @@ def export_field_reliability(runs, *, n_bins=10, method='Fixed bins', consistenc
     for run in runs:
         threshold=run['config'].get('threshold')
         if threshold is None:
-            print(f"{run.get('id','Field')}: no reliability threshold selected; values/ranks remain saved.")
-            continue
+            print(f"{run.get('id','Field')}: no binary threshold; exporting group ranks without reliability/Brier/ROC.")
         for group in ('All','Vortex','Non-vortex','Unknown'):
             folder=Path(run['directory'])/'event_conditioned'/group.lower().replace('-','_')
-            regions=verification_regions(run['tables']['case_ranks'],include_union=bool(run.get('settings',{}).get('spatial_union')))
-            thresholds={region:float(threshold) for region in regions}
-            direction=run['config'].get('direction','less')
-            p=reliability_probabilities(run['tables']['member_values'],verification_subset(run['tables'],group),
-                thresholds,direction=direction)
-            if not _fixed_reliability_matches(folder,p,n_bins):
-                p,_=export_reliability(run['tables'],folder,thresholds,group=group,n_bins=n_bins,direction=direction)
-            if method=='CORP':
-                export_corp_reliability(p,folder/'corp',title_suffix=group,consistency_bands=consistency_bands,
-                    assume_exchangeable=assume_exchangeable,n_resamples=n_resamples,seed=seed)
+            folder.mkdir(parents=True,exist_ok=True)
+            if threshold is not None:
+                regions=verification_regions(run['tables']['case_ranks'],include_union=bool(run.get('settings',{}).get('spatial_union')))
+                thresholds={region:float(threshold) for region in regions}
+                direction=run['config'].get('direction','less')
+                p=reliability_probabilities(run['tables']['member_values'],verification_subset(run['tables'],group),
+                    thresholds,direction=direction)
+                if not _fixed_reliability_matches(folder,p,n_bins):
+                    p,_=export_reliability(run['tables'],folder,thresholds,group=group,n_bins=n_bins,direction=direction)
+                if method=='CORP':
+                    export_corp_reliability(p,folder/'corp',title_suffix=group,consistency_bands=consistency_bands,
+                        assume_exchangeable=assume_exchangeable,n_resamples=n_resamples,seed=seed)
             ranks=verification_subset(run['tables'],group)
             n=0 if ranks.empty else ranks.loc[ranks.in_common_sample,'review_key'].nunique()
             print(f"{run.get('id','Field')} / {group}: {n} complete events; {folder}")
@@ -277,5 +278,6 @@ def export_field_reliability(runs, *, n_bins=10, method='Fixed bins', consistenc
                     plt.close(fig)
                 else:
                     for suffix in ('.png','.pdf','_counts.csv'):(folder/(stem+suffix)).unlink(missing_ok=True)
-            folders.append(folder/'corp' if method=='CORP' else folder)
+            if threshold is not None:
+                folders.append(folder/'corp' if method=='CORP' else folder)
     return folders
