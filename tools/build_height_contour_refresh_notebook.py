@@ -10,7 +10,7 @@ ROOT=Path(__file__).resolve().parents[1]
 def cell(kind,text,name):
     source=textwrap.dedent(text).strip()+'\n'
     result=dict(cell_type=kind,id=name,metadata={},source=source.splitlines(keepends=True))
-    if kind=='code':ast.parse(source);result.update(execution_count=None,outputs=[])
+    if kind=='code':compile(source,name,'exec');result.update(execution_count=None,outputs=[])
     return result
 
 
@@ -20,7 +20,7 @@ def saved_cell(notebook,name):
 
 
 helpers=saved_cell('41_era5_event_field_exports.ipynb','era5-fields-helpers')
-helpers+='\n'+saved_cell('39_saved_event_figure_report.ipynb','report-helpers')
+report_helpers=saved_cell('39_saved_event_figure_report.ipynb','report-helpers')
 cells=[cell('markdown','''
 # Notebook 42 - Add height contours from saved grids
 
@@ -56,7 +56,8 @@ CATALOG_PATH=DRIVE_ROOT/'jpcz_catalog_ndjf_merged_12h.csv'
 REPORT_DIR=DRIVE_ROOT/'event_figure_reports/saved_map_comparison'
 VERIFICATION_RESULTS=DRIVE_ROOT/'weathernext2_ensemble_verification/lead_sets/days_1_3_5_7_8_9_10/catalog'
 COMPOSITE_MANIFEST=DRIVE_ROOT/'composites/composite_figure_manifest.csv'
-''','height-contours-config'),cell('code',helpers,'height-contours-helpers'),cell('code','''
+''','height-contours-config'),cell('code',helpers,'height-contours-helpers'),
+cell('code',report_helpers,'height-contours-report-helpers'),cell('code','''
 # Redraw saved spatial data only. No archive opener is called by this function.
 contour_status=redraw_saved_height_contours(OUTPUT_ROOT,
     progress=lambda message:print(message,flush=True))
