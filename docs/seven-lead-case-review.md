@@ -1,5 +1,21 @@
 # Seven-lead verification and saved physical case review
 
+## Repair missing height contours without repeating retrieval
+
+Notebook **42_redraw_saved_height_contours.ipynb** repairs every indexed ERA5
+height map from Notebook 41's exact saved regional grid. It retains the shading
+and adds labelled 60 m contours at 500 hPa, matching Notebook 36. Each figure is
+checkpointed; repeats skip repaired maps. Missing or incompatible caches are
+reported in `height_contour_redraw_status.csv` without opening a weather archive
+or replacing the existing map. Saved preliminary ERA5T revisions remain preliminary.
+Neither gridded inputs nor Notebook 37 statistics/reference values are modified.
+
+Run all cells in Notebook 42 on CPU. It refreshes and downloads the WN2 casebook
+only, reusing unchanged event PDFs. The full-catalog manual-review PDF is not
+rebuilt. A live Notebook 39 inventory can be reused; a fresh runtime reads saved
+metadata indexes. Plotting dependencies/map boundaries may be installed, but no
+weather fields are downloaded. Notebook 41 now draws these contours for future maps.
+
 Notebook 37 now selects days **1, 3, 5, 7, 8, 9 and 10**. The JPCZ polygon,
 Coastal wedge and true Combined union remain separate spatial regions. Vortex,
 Non-vortex and All remain event-category summaries. Five rank groups and five

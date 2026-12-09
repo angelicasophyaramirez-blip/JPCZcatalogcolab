@@ -21,6 +21,18 @@ from .weathernext_atlas import (FIELD_PRESETS, DERIVED_FIELDS, WN2_PRESSURE_LEVE
 ERA5_FIELD_STORE='gs://gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3'
 FIELD_EXPORT_VERSION=1
 ALLOWED_FIELDS=('height','geopotential','winds','u','v','divergence','ertel_pv','temperature','mslp')
+HEIGHT_RENDER_STYLE='shading_and_labelled_height_contours_v1'
+
+
+def _render_style_current(record):
+    return record.get('field')!='height' or record.get('render_style')==HEIGHT_RENDER_STYLE
+
+
+def _grid_identity(job,spec):
+    identity=dict(version=1,valid_time=job['valid_time'],field=spec.key,level_hpa=spec.level,
+        variables=spec.variables,domain=job['domain'],conversion=spec.conversion,source_store=job['source_store'],
+        diagnostic=diagnostic_settings(None,spec,job['domain']))
+    return json.loads(json.dumps(identity,sort_keys=True))
 
 
 def field_atomic_json(path, value):
@@ -264,6 +276,14 @@ def _render_era5_field(dataset,job,pdf,png,*,features=True):
     ax.set_extent(job['domain'],crs=ccrs.PlateCarree())
     artist=ax.pcolormesh(dataset.lon,dataset.lat,dataset.value,cmap=spec.palette,
         vmin=spec.limits[0],vmax=spec.limits[1],shading='auto',transform=ccrs.PlateCarree())
+    if spec.conversion=='height':
+        interval=60 if spec.level is not None and spec.level<=500 else 30
+        low,high=float(dataset.value.min()),float(dataset.value.max())
+        contours=np.arange(np.floor(low/interval)*interval,high+interval,interval)
+        if len(contours)>1 and high>low:
+            lines=ax.contour(dataset.lon,dataset.lat,dataset.value,levels=contours,
+                colors='0.2',linewidths=.6,transform=ccrs.PlateCarree())
+            ax.clabel(lines,fontsize=7,fmt='%.0f',inline=True)
     if features:
         ax.coastlines(resolution='50m',linewidth=.6);ax.add_feature(cfeature.BORDERS,linewidth=.4)
     for color,(name,vertices) in zip(('magenta','darkorange'),POLYGONS.items()):
@@ -292,16 +312,13 @@ def export_era5_field_job(job,output_root,grid_index=(),*,allow_download=True,al
     folder.mkdir(parents=True,exist_ok=True);pdf=folder/'field.pdf';png=folder/'field.png';marker=folder/'complete.json'
     cache=output_root/'regional_cache';cache.mkdir(exist_ok=True)
     spec=_field_spec({**job['spec'],'field':job['field']})
-    identity=dict(version=1,valid_time=job['valid_time'],field=spec.key,level_hpa=spec.level,
-        variables=spec.variables,domain=job['domain'],conversion=spec.conversion,source_store=job['source_store'],
-        diagnostic=diagnostic_settings(None,spec,job['domain']))
     # Lists/tuples must have the same serialized cache identity after a JSON round trip.
-    identity=json.loads(json.dumps(identity,sort_keys=True));grid_path=cache/f"field_{_field_digest(identity)}.nc"
+    identity=_grid_identity(job,spec);grid_path=cache/f"field_{_field_digest(identity)}.nc"
     previous=None
     if marker.is_file():
         try:previous=json.loads(marker.read_text())
         except (OSError,ValueError):pass
-    if previous and previous.get('job_key')==job['job_key'] and previous.get('reference_product')=='ERA5' and _field_file_ok(pdf) and _field_file_ok(png):
+    if previous and _render_style_current(previous) and previous.get('job_key')==job['job_key'] and previous.get('reference_product')=='ERA5' and _field_file_ok(pdf) and _field_file_ok(png):
         return {**previous,'status':'cached_figure'}
     source=None;product=None;revision=None;field=None;cache_source=''
     # Complete final regional grids can redraw lost/changed figures without opening the archive.
@@ -322,7 +339,7 @@ def export_era5_field_job(job,output_root,grid_index=(),*,allow_download=True,al
         # Metadata opening reads no weather field. It is required to validate preliminary revisions.
         if opener is None:opener=lambda:xr.open_zarr(job['source_store'],chunks=None,storage_options={'token':'anon'})
         source=opener();product,revision=_source_revision(source,job,allow_era5t)
-        if (previous and previous.get('job_key')==job['job_key'] and product=='ERA5T' and revision
+        if (previous and _render_style_current(previous) and previous.get('job_key')==job['job_key'] and product=='ERA5T' and revision
             and previous.get('reference_product')==product and previous.get('archive_revision')==revision
             and _field_file_ok(pdf) and _field_file_ok(png)):
             source.close()
@@ -353,7 +370,8 @@ def export_era5_field_job(job,output_root,grid_index=(),*,allow_download=True,al
         time_role=job['time_role'],offset_hours=job['offset_hours'],valid_time=job['valid_time'],figure=str(pdf),
         png=str(png),reference_product=product,archive_revision=revision,source_store=job['source_store'],
         cache_source=cache_source,status='cached_grid' if cache_source!='retrieved_missing' else 'computed',
-        display_min=spec.limits[0],display_max=spec.limits[1],metadata_file=str(marker))
+        display_min=spec.limits[0],display_max=spec.limits[1],metadata_file=str(marker),
+        render_style=HEIGHT_RENDER_STYLE if spec.key=='height' else 'shading_v1')
     field_atomic_json(marker,result)
     if source is not None:source.close()
     del field;gc.collect()
@@ -379,6 +397,7 @@ def _existing_final_figure(job,figures):
     """Reuse only an explicitly identified, final ERA5 instantaneous map."""
     for row in figures:
         try:
+            if not _render_style_current(row):continue
             if row.get('source')!='ERA5' or row.get('reference_product')!='ERA5':continue
             if row.get('field')!=job['field'] or int(row.get('level_hpa',-1))!=int(job['level_hpa'] or -1):continue
             if row.get('definition')!='instantaneous' or iso_utc(row['valid_time'])!=job['valid_time']:continue
@@ -408,7 +427,7 @@ def run_era5_field_exports(jobs,output_root,grid_index,*,allow_download=True,all
     for job in jobs:
         previous=records.get(job['job_key'])
         existing=_existing_final_figure(job,existing_figures) if previous is None else None
-        if previous and previous.get('reference_product')=='ERA5' and _field_file_ok(previous['figure']) and (previous.get('external_figure') or _field_file_ok(previous.get('png',''))):
+        if previous and _render_style_current(previous) and previous.get('reference_product')=='ERA5' and _field_file_ok(previous['figure']) and (previous.get('external_figure') or _field_file_ok(previous.get('png',''))):
             result={**previous,'status':'cached_figure'}
         elif existing:
             result=existing;records[job['job_key']]=result
@@ -427,6 +446,55 @@ def run_era5_field_exports(jobs,output_root,grid_index,*,allow_download=True,all
         field_atomic_csv(pd.DataFrame(records.values()),manifest)
         field_atomic_csv(pd.DataFrame(results),root/'field_export_status.csv')
     progress(f'{len(results)} field/time jobs checked; {attempted} isolated jobs attempted. Exports: {root}')
+    return pd.DataFrame(results)
+
+
+def redraw_saved_height_contours(output_root,*,progress=print,renderer=None):
+    """Redraw every indexed height map from its exact saved grid; never open an archive.
+
+    Retains the saved ERA5/ERA5T revision (no claim that preliminary grids are
+    current). Missing/incompatible caches are reported without changing figures.
+    Scientific grids, verification tables and reference distributions stay intact.
+    """
+    root=Path(output_root);manifest=root/'figure_manifest.csv'
+    records=pd.read_csv(manifest).fillna('').to_dict('records');results=[]
+    for row in records:
+        if row.get('field')!='height':continue
+        status=dict(event_number=row['event_number'],valid_time=row['valid_time'],
+            time_role=row['time_role'],level_hpa=row['level_hpa'],figure=row['figure'])
+        try:
+            if _render_style_current(row) and _field_file_ok(row['figure']) and _field_file_ok(row.get('png')):
+                status['status']='already_has_contours'
+            else:
+                domain=row['domain']
+                if isinstance(domain,str):domain=json.loads(domain)
+                spec=_field_spec(dict(field='height',level=int(row['level_hpa']),
+                    limits=(float(row['display_min']),float(row['display_max']))))
+                task={**row,'event_number':int(row['event_number']),
+                    'offset_hours':int(row['offset_hours']),'domain':domain,'field':'height','spec':spec.__dict__}
+                identity=_grid_identity(task,spec)
+                grid=root/'regional_cache'/f'field_{_field_digest(identity)}.nc'
+                marker=Path(row['metadata_file'])
+                saved=json.loads(marker.read_text())
+                if saved.get('job_key')!=row['job_key']:raise ValueError('Figure marker identity differs.')
+                product=row['reference_product'];revision=row['archive_revision']
+                if product not in ('ERA5','ERA5T'):raise ValueError('Saved product is unverified.')
+                with xr.open_dataset(grid) as cached:
+                    if not _valid_derived_cache(cached,identity,product,revision):
+                        raise ValueError('Saved grid identity or revision differs.')
+                    data=cached.load()
+                progress(f"Redrawing event {int(row['event_number'])} | {row['valid_time']} | {row['time_role']} from saved grid")
+                (renderer or _render_era5_field)(data,task,Path(row['figure']),Path(row['png']))
+                del data;gc.collect()
+                row.update(render_style=HEIGHT_RENDER_STYLE)
+                saved.update(render_style=HEIGHT_RENDER_STYLE)
+                field_atomic_json(marker,saved)
+                field_atomic_csv(pd.DataFrame(records),manifest)
+                status['status']='redrawn_from_saved_grid'
+        except Exception as error:
+            status.update(status='cache_gap_or_failed',error=f'{type(error).__name__}: {error}')
+        results.append(status)
+        field_atomic_csv(pd.DataFrame(results),root/'height_contour_redraw_status.csv')
     return pd.DataFrame(results)
 
 

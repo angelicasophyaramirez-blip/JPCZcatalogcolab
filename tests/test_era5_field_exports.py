@@ -15,6 +15,7 @@ sys.path.insert(0,str(ROOT/'src'))
 from jpcz_catalog.era5_field_exports import (
     era5_export_plan,export_era5_field_job,index_era5_grid_caches,
     run_era5_field_exports,make_era5_field_runner,read_era5_figure_manifests,
+    redraw_saved_height_contours,HEIGHT_RENDER_STYLE,
 )
 from jpcz_catalog.figure_report import scan_saved_figures,prepare_report_inventory
 
@@ -139,6 +140,39 @@ def test_preliminary_revision_refresh_and_no_zero_cache(tmp_path):
     with pytest.raises(ValueError,match='missing cells'):
         export_era5_field_job(task,tmp_path/'missing',opener=lambda:bad,renderer=render)
     assert not list((tmp_path/'missing/regional_cache').glob('*.nc'))
+
+
+def test_cache_only_contour_redraw_preserves_grids_and_preliminary_revision(tmp_path,monkeypatch):
+    task=job('2026-11-18')
+    first=export_era5_field_job(task,tmp_path,
+        opener=lambda:source(task,revision='saved-v1',final='2026-08-31'),renderer=render)
+    first.pop('render_style')  # Legacy shading-only figure.
+    Path(first['metadata_file']).write_text(json.dumps(first))
+    pd.DataFrame([first]).to_csv(tmp_path/'figure_manifest.csv',index=False)
+    grid=next((tmp_path/'regional_cache').glob('*.nc'));before=grid.read_bytes()
+    monkeypatch.setattr(xr,'open_zarr',lambda *_args,**_kwargs:forbidden())
+    called=[]
+    def redraw(ds,task,pdf,png):
+        called.append(1);assert ds.attrs['archive_revision']=='saved-v1'
+        render(ds,task,pdf,png)
+    result=redraw_saved_height_contours(tmp_path,renderer=redraw,progress=lambda _:None)
+    assert result.status.tolist()==['redrawn_from_saved_grid'] and len(called)==1
+    assert grid.read_bytes()==before
+    saved=json.loads(Path(first['metadata_file']).read_text())
+    assert saved['render_style']==HEIGHT_RENDER_STYLE and saved['archive_revision']=='saved-v1'
+    repeat=redraw_saved_height_contours(tmp_path,renderer=lambda *_args:forbidden())
+    assert repeat.status.tolist()==['already_has_contours']
+
+
+def test_cache_only_contour_gap_leaves_original_figure_intact(tmp_path,monkeypatch):
+    first=export_era5_field_job(job(),tmp_path,opener=lambda:source(job()),renderer=render)
+    first.pop('render_style');pd.DataFrame([first]).to_csv(tmp_path/'figure_manifest.csv',index=False)
+    next((tmp_path/'regional_cache').glob('*.nc')).unlink()
+    before=Path(first['figure']).read_bytes()
+    monkeypatch.setattr(xr,'open_zarr',lambda *_args,**_kwargs:forbidden())
+    result=redraw_saved_height_contours(tmp_path,renderer=lambda *_args:forbidden())
+    assert result.status.tolist()==['cache_gap_or_failed']
+    assert Path(first['figure']).read_bytes()==before
 
 
 def test_plan_manifest_cache_and_exact_matched_time_enter_notebook39(tmp_path):

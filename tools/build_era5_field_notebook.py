@@ -36,7 +36,7 @@ for name in list(sys.modules):
 importlib.invalidate_caches()
 from jpcz_era5_runtime.era5_field_exports import (
     era5_export_plan,index_era5_grid_caches,read_era5_figure_manifests,
-    run_era5_field_exports,make_era5_field_runner)
+    run_era5_field_exports,make_era5_field_runner,redraw_saved_height_contours)
 print('Embedded ERA5 exporter ready. No Git clone or remote worker bundle is needed.')
 '''.replace('SOURCES',repr(runtime)).replace('SIGNATURE',signature)
 
@@ -51,6 +51,9 @@ reanalysis; this notebook does not retrieve WN2 forecasts, IMERG or satellite im
 **Default:** 500-hPa geopotential height for the current 2023-onward catalog,
 at peak-12 h, peak, peak+12 h and the exact onset-aligned WN2 verification target.
 The latter is a separate, explicitly labelled map, not relabelled as the peak.
+Height maps retain color shading and labelled 60 m contours at 500 hPa, matching
+Notebook 36. For an existing export, Notebook 42 redraws missing contours from
+saved grids and refreshes only the WN2 PDF without weather downloads or statistics.
 Changing the editable field list adds winds, components, geopotential, divergence
 or dry hydrostatic Ertel PV at supported levels. No automatic union calculation.
 
