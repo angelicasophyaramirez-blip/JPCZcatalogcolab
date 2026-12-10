@@ -62,7 +62,7 @@ def repair_saved_review_phase(figure,helper_source,review_root):
     raw=stem.with_name(stem.name+'_metadata.csv');pd.DataFrame([metadata]).to_csv(raw,index=False)
     record={**metadata,'event_number':int(metadata['event_number']),'source':'ERA5','field':'divergence','level_hpa':925,
         'domain':json.dumps(domain),'definition':'instantaneous' if hours==1 else f'{hours}-hour mean',
-        'units':'10^-5 s^-1','figure':str(stem.with_suffix('.pdf')),'kind':'notebook35_six_panel','status':'repaired'}
+        'units':'10^-5 s^-1','valid_time':hour.isoformat(),'time_role':'','figure':str(stem.with_suffix('.pdf')),'kind':'notebook35_six_panel','status':'repaired'}
     manifest=folder/'figure_manifest.csv'
     old=pd.read_csv(manifest) if manifest.is_file() else pd.DataFrame()
     records=pd.concat([old,pd.DataFrame([record])],ignore_index=True) if len(old) else pd.DataFrame([record])

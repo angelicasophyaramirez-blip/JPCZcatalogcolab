@@ -24,6 +24,11 @@ _repair_api={}
 exec(urllib.request.urlopen(BASE+'src/jpcz_catalog/case_review_repair.py').read().decode(),_repair_api)
 _bad=selected_figures.loc[selected_figures.catalog_event_number.eq(280)&selected_figures.kind.eq('notebook35_six_panel')&selected_figures.offset_hours.eq(12)].iloc[-1]
 _repair_result=_repair_api['repair_saved_review_phase'](_bad.figure,_helper35,ERA5_FIGURE_ROOT)
+# Backward-compatible timing for the initial repair helper revision.
+_repair_manifest=pd.read_csv(_repair_result['manifest'])
+_repair_manifest['valid_time']=(pd.to_datetime(_repair_manifest.event_peak,utc=True)+pd.to_timedelta(_repair_manifest.offset_hours,unit='h')).map(lambda stamp:stamp.isoformat())
+_repair_manifest['time_role']=''
+_repair_manifest.to_csv(_repair_result['manifest'],index=False)
 print('REPAIRED:',_repair_result,flush=True)
 _book36=recovery_book('36_weathernext2_jpcz_forecast_atlas.ipynb')
 recovery_cells(_book36,{'wn2-08','wn2-13'})
