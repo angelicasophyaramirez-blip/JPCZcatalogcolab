@@ -410,19 +410,22 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
             summary_groups.setdefault(summary_field(row['title']),[]).append(row)
         source=PdfReader(summary)
         for field,level in sorted(summary_groups,key=lambda value:(0 if value==('divergence',925) else 1 if value==('height',500) else 2,value)):
-            field_outline=writer.add_outline_item(f'{field} {level} hPa | aggregate summaries',len(writer.pages),parent=root_outline)
+            field_outline=None
             for row in sorted(summary_groups[(field,level)],key=lambda row:(not str(row['title']).startswith('Collective assessment'),int(row['page']))):
                 position=len(writer.pages)
                 writer.add_page(source.pages[int(row['page'])-1])
+                if field_outline is None:
+                    field_outline=writer.add_outline_item(f'{field} {level} hPa | aggregate summaries',position,parent=root_outline)
                 writer.add_outline_item(str(row['title']),position,parent=field_outline)
                 shared_page_index.append(dict(page=position+1,title=row['title'],source_page=int(row['page'])))
-        writer.add_outline_item('Individual event review',len(writer.pages))
+        review_start=len(writer.pages)
         writer.add_page(_casebook_text('Individual event review',[
             f'{len(index)} cases, grouped as Vortex, Non-vortex and Unknown where available; chronological within each category.',
             'The aggregate rank histograms and CRPSS comparisons are in the opening section. They summarize many events and are not repeated within individual cases.',
             'Each case begins with saved observation/ERA5 context, followed by the WN2 fields and the matching individual CRPS/CDF graphs.',
             'A single event contributes one ERA5 rank per lead and region. Case CDFs describe that event; rank histograms describe the verification sample.',
             'Peak maps, satellite mosaics and onset-aligned verification targets keep their distinct timestamps. Missing inputs remain explicitly labelled.']))
+        writer.add_outline_item('Individual event review',review_start)
     front_matter_pages=len(writer.pages)
     for row in index:
         first=len(writer.pages)+1

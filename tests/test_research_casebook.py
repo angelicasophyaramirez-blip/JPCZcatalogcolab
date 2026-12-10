@@ -177,6 +177,11 @@ def test_observations_lead_then_each_field_maps_statistics_and_case_cdfs(tmp_pat
     for token in ('COLLECTIVE OVERVIEW divergence','GROUP STATISTICS divergence','COLLECTIVE OVERVIEW height','GROUP STATISTICS height'):
         assert sum(token in page for page in front_pages)==1
     assert front['shared_summary_pages']==4 and front['front_matter_pages']==6
+    def bookmark_pages(items):
+        for item in items:
+            if isinstance(item,list):yield from bookmark_pages(item)
+            else:yield reader.get_destination_page_number(item)
+    assert all(page is not None and page>=0 for page in bookmark_pages(reader.outline))
     index=pd.read_csv(tmp_path/'report/casebook_page_index.csv')
     assert index.first_page.iloc[0]==7 and front['pages']==len(reader.pages)
     case_text='\n'.join(p.extract_text() for p in PdfReader(index.pdf.iloc[0]).pages)
