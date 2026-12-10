@@ -961,6 +961,111 @@ def find_notebook35_references(review_dir, row):
     return result.sort_values("reference_label_current", ascending=False, kind="stable") if len(result) else result
 
 
+
+def saved_forecast_map_records(output_dir):
+    """Read export metadata once per batch, including earlier three-lead exports."""
+    records=[]
+    for path in sorted(Path(output_dir).glob('event_*/forecast_metadata.csv')):
+        try:
+            for row in pd.read_csv(path,keep_default_na=False).to_dict('records'):
+                stem=path.parent/f"row{int(row['row_index'])+1}_{row['field']}_lead{int(row['lead_hours']):03d}h"
+                if all(stem.with_suffix('.'+ext).is_file() for ext in ('pdf','png')):
+                    records.append({**row,'figure':str(stem.with_suffix('.pdf'))})
+        except (OSError,ValueError,KeyError):continue
+    return records
+
+
+def find_saved_forecast_map(records,row,request,member,spec,domain):
+    expected=dict(review_key=str(row.review_key),member=str(member),field=spec.key,level_hpa=spec.level,
+        init_time=iso_utc(request['init_time']),valid_time=iso_utc(request['valid_time']),
+        plot_style_version=PLOT_STYLE_VERSION,display_min=spec.limits[0],display_max=spec.limits[1],
+        palette=spec.palette,units=spec.units,conversion=spec.conversion,**vortex_label_metadata(row))
+    for item in records:
+        numeric={'level_hpa','plot_style_version','display_min','display_max'}
+        if any((pd.to_numeric(item.get(k),errors='coerce')!=v if k in numeric else str(item.get(k) if item.get(k) is not None else '')!=str(v if v is not None else '')) for k,v in expected.items()):continue
+        try:
+            saved_domain=item['domain']
+            if isinstance(saved_domain,str):saved_domain=json.loads(saved_domain.replace('(','[').replace(')',']'))
+            if tuple(saved_domain)!=tuple(domain):continue
+            if spec.key in DERIVED_FIELDS:
+                diagnostic=item.get('diagnostic')
+                if isinstance(diagnostic,str):
+                    try:diagnostic=json.loads(diagnostic)
+                    except ValueError:diagnostic=__import__('ast').literal_eval(diagnostic)
+                if diagnostic!=diagnostic_settings(None,spec,domain):continue
+            if Path(item['figure']).is_file():return item['figure']
+        except (ValueError,TypeError,KeyError):continue
+    return None
+
+
+def export_single_forecast_map(archive,cache_dir,row,request,member,spec,domain,output_dir,*,features=True):
+    """One missing lead/field, checkpointed independently of every other map."""
+    import matplotlib.pyplot as plt
+    import cartopy.crs as ccrs
+    request={**request,'event_number':int(row.event_number),'review_key':row.review_key,
+             'event_end':row.event_end,'event_peak':row.event_peak}
+    # Resolve a string UI member label to the native source coordinate.
+    _,source=archive.run(request['init_time'])
+    matches=[label for label in source.sample.values.tolist() if str(label)==str(member)]
+    if len(matches)!=1:raise ValueError('Requested member is not a unique native sample label.')
+    panel=load_panel(archive,cache_dir,request,matches[0],spec,domain)
+    panel['metadata'].update(vortex_label_metadata(row));panel['metadata']['row_index']=0
+    metadata=panel['metadata'];stable={k:v for k,v in metadata.items() if k not in ('cache_hit','cache_file')}
+    signature=hashlib.sha256(json.dumps(stable,sort_keys=True).encode()).hexdigest()[:12]
+    folder=Path(output_dir)/f"event_{int(row.event_number):04d}_lead{int(request['lead_hours']):03d}_{spec.key}_{signature}"
+    folder.mkdir(parents=True,exist_ok=True)
+    stem=folder/f"row1_{spec.key}_lead{int(request['lead_hours']):03d}h"
+    fig,ax=plt.subplots(figsize=(8,6.8),subplot_kw={'projection':ccrs.PlateCarree()})
+    fig.subplots_adjust(bottom=.20,top=.80)
+    image=draw_panel(ax,panel,features)
+    fig.colorbar(image,ax=ax,shrink=.8,pad=.08,label=colorbar_label(spec))
+    fig.suptitle(f"JPCZ event {int(row.event_number)} | WN2 ensemble member {member}\nOnset {utc_naive(row.event_start):%Y-%m-%d %H:%M} UTC; target − onset {metadata['onset_offset_hours']:+g} h",fontsize=11)
+    fig.text(.08,.04,'Google DeepMind / Google Research WN2 historical data, CC BY 4.0.\nMagenta: JPCZ polygon; orange: coastal wedge. Pressure-level fields are unmasked below the surface.\nOperational model training cutoff unverified; selected-member map, not an ensemble mean.',fontsize=7)
+    for ext in ('pdf','png'):
+        path=stem.with_suffix('.'+ext);temporary=path.with_name(path.stem+'.tmp'+path.suffix)
+        fig.savefig(temporary,dpi=180,bbox_inches='tight');temporary.replace(path)
+    plt.close(fig)
+    pd.DataFrame([metadata]).to_csv(folder/'forecast_metadata.csv',index=False)
+    (folder/'settings.json').write_text(json.dumps([stable],indent=2))
+    (folder/'complete.json').write_text(json.dumps(dict(signature=signature,forecast_panels=1)))
+    return dict(output_dir=str(folder),figure=str(stem.with_suffix('.pdf')))
+
+
+def export_catalog_map_leads(catalog,archive,output_dir,*,member=0,fields=None,
+                             lead_days=(1,3,5,7,8,9,10),job_runner=None,progress=print):
+    """Cache-first field/lead jobs; adding a field never invalidates completed fields."""
+    fields=fields or [{'field':'divergence','level':925},{'field':'height','level':500}]
+    if not lead_days or any(int(day)!=day or day<=0 or day>15 for day in lead_days):
+        raise ValueError('Choose distinct integer forecast days in 1–15.')
+    if len(set(lead_days))!=len(lead_days):raise ValueError('Duplicate forecast leads.')
+    root=Path(output_dir);figures=root/'figures';figures.mkdir(parents=True,exist_ok=True)
+    saved=saved_forecast_map_records(figures);records=[]
+    for _,row in catalog.iterrows():
+        for config in fields:
+            base=FIELD_PRESETS[config['field']];level=config.get('level',base.level)
+            if base.key in ('height','geopotential') and level!=base.level and 'limits' not in config:
+                raise ValueError('Specify height/geopotential limits away from 500 hPa.')
+            spec=replace(base,level=level,limits=tuple(config.get('limits',base.limits)),palette=config.get('palette',base.palette))
+            domain=tuple(config.get('domain',(125.,145.,33.,47.)))
+            for request in forecast_requests(row,lead_hours=[24*int(day) for day in lead_days]).to_dict('records'):
+                item=dict(event_number=int(row.event_number),review_key=row.review_key,field=spec.key,level_hpa=spec.level,
+                    lead_days=request['lead_days'],member=str(member))
+                try:
+                    figure=find_saved_forecast_map(saved,row,request,member,spec,domain)
+                    if figure:item.update(status='cached',figure=figure,error='')
+                    else:
+                        payload=dict(row=row.to_dict(),request=request,member=member,spec=spec.__dict__,domain=domain,
+                            cache_dir=str(root/'regional_cache'),output_dir=str(figures))
+                        result=job_runner('atlas_panel',payload) if job_runner else export_single_forecast_map(
+                            archive,root/'regional_cache',row,request,member,spec,domain,figures)
+                        item.update(status='complete',figure=result['figure'],error='')
+                except Exception as error:item.update(status='failed',figure='',error=f'{type(error).__name__}: {error}')
+                records.append(item)
+                temporary=root/'map_lead_progress.tmp.csv';pd.DataFrame(records).to_csv(temporary,index=False);temporary.replace(root/'map_lead_progress.csv')
+                progress(f"Event {item['event_number']} | {spec.key} {spec.level} hPa | {request['lead_days']} d: {item['status']} {item['error']}")
+    return pd.DataFrame(records)
+
+
 # --- Interactive browser ---
 
 class WeatherNextBrowser:

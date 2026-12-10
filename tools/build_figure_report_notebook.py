@@ -15,6 +15,7 @@ scheme = next(ast.literal_eval(node.value) for node in ast.parse(atlas_source).b
 embedded = (ROOT / 'src/jpcz_catalog/figure_report.py').read_text()
 embedded += f'\nimport re\nimport numpy as np\nVORTEX_LABEL_SCHEME = {scheme!r}\n\n' + label_helpers + '\n'
 embedded += '\n' + (PACKAGE/'research_casebook.py').read_text()
+embedded += '\n' + (PACKAGE/'cached_composites.py').read_text()
 
 
 def cell(kind, source, name):
@@ -69,7 +70,7 @@ cells = [
     subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q',
                            'pandas>=2.2,<3', 'reportlab>=4.4,<5',
                            'pypdf>=6.1,<7', 'pdfplumber>=0.11,<1', 'Pillow>=10,<13',
-                           'pypdfium2>=4.30,<6'])
+                           'pypdfium2>=4.30,<6', 'xarray>=2024.1', 'numpy>=1.26', 'scipy>=1.12', 'matplotlib>=3.8', 'cartopy>=0.23'])
     ''', 'report-install'),
     cell('markdown', '## 2 · Mount Drive and choose the report', 'report-config-title'),
     cell('code', '''
@@ -122,6 +123,7 @@ cells = [
         selected_figures = selected_figures.loc[selected_figures.event_key.isin(events.event_key)].copy()
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     _atomic_csv(scan_issues, REPORT_DIR / 'scan_issues.csv')
+    _atomic_csv(selected_figures, REPORT_DIR / 'selected_figure_inventory.csv')
     catalog_keys = set(catalog.apply(report_event_key, axis=1))
     _atomic_csv(assets.loc[~assets.event_key.isin(catalog_keys)], REPORT_DIR / 'unmatched_figures.csv')
     print(f'{len(events)} catalog events selected; {len(selected_figures)} saved-figure records.')
@@ -227,7 +229,7 @@ for item in cells:
         1. **Full-catalog manual review:** every catalog event in chronological order,
            with intact Notebook 35 figures at -12 h, peak and +12 h. Includes IMERG,
            satellite imagery and ERA5 reanalysis. No WN2 date/eligibility restriction.
-        2. **WN2 casebook:** the saved Notebook 37 verification cohort, with peak
+        2. **WN2 casebook:** the saved Notebook 37 verification cohort, with -12/peak/+12
            observational/reanalysis context first, then each field's saved Notebook
            36 maps, verified composites, shared ranks/CRPSS and individual CDFs together.
            Shared statistics appear once at the front, grouped by field. Union remains off.
@@ -248,7 +250,7 @@ for item in cells:
         height in Notebook 37's VERIFY_FIELDS if desired; a matching reference is
         required for its CRPSS. A missing statistic remains missing.
 
-        No ERA5, WN2, IMERG or satellite data are downloaded by this notebook. The
+        No ERA5, WN2, IMERG or satellite data are downloaded by this notebook. Current-cohort composites are calculated from compatible saved regional grids only; missing grids are audited. The
         final cell starts downloading the completed PDFs and offers separate buttons.
         The older map-only comparison remains optional and off.
         ''').strip()+'\n'
@@ -257,7 +259,7 @@ for item in cells:
         source=''.join(item['source']).replace('START_UTC = None', "START_UTC = '2023-01-01'")
         source += "\nBUILD_LEGACY_MAP_REPORT = False  # Optional older -12/peak/+12 map-only product.\n"
         source += "VERIFICATION_RESULTS = DRIVE_ROOT/'weathernext2_ensemble_verification/lead_sets/days_1_3_5_7_8_9_10/catalog'\n"
-        source += "COMPOSITE_MANIFEST = DRIVE_ROOT/'composites/composite_figure_manifest.csv'\n"
+        source += "COMPOSITE_MANIFEST = DRIVE_ROOT/'composites/current_verification_cohort/composite_figure_manifest.csv'\n"
         source += "INCLUDE_COMBINED_UNION = False  # Exclude saved union statistics/CDFs; never retrieve or calculate union data here.\n"
         source += "CONTEXT_PLACEMENT = 'front'  # Aggregate assessments/ranks/CRPSS first; individual case maps and CDFs afterward.\n"
         source += "DOWNLOAD_INTEGRATED_REPORT = True  # Automatically download the finished PDF in the final cell.\n"
@@ -266,6 +268,7 @@ for item in cells:
         source += "MANUAL_EVENT_LIMIT = None  # Optional small pilot; None includes all manual-review events.\n"
         source += "WN2_MAP_FIELDS = None  # Auto-include every saved Notebook 36 field/level; optionally narrow to [(field, level)].\n"
         source += "REQUIRED_WN2_MAP_FIELDS = [('divergence',925), ('height',500)]\n"
+        source += "REQUIRED_LEAD_DAYS = [1,3,5,7,8,9,10]\nBUILD_CACHED_COMPOSITES = True  # Saved regional grids only; no weather retrieval.\n"
         item['source']=source.splitlines(keepends=True)
     if item['id'] in ('report-build','report-preview'):
         source=''.join(item['source'])
@@ -298,7 +301,7 @@ cells.extend([
 
     This is the default integrated report. It uses **the exact events in Notebook
     37's saved CDF index**, not every event in the full catalog. Each event has:
-    a) intact peak physical figures (including precipitation/satellite panels),
+    a) intact -12/peak/+12 physical figures (including precipitation/satellite panels),
     b) one field at a time: saved Notebook 36 maps, matching composites, and that
     event's CRPS/CDF pages. Aggregate assessments, rank histograms and CRPSS
     appear once at the front, grouped by field. Divergence
@@ -332,6 +335,11 @@ cells.extend([
     elif not all((assessment_dir/name).is_file() for name in ('collective_summary.pdf','event_cdf_page_index.csv')):
         print('WN2 casebook pending: run Notebook 37 section 9 for this lead set. The manual-review PDF is already available.')
     else:
+        _cohort_index=pd.read_csv(assessment_dir/'event_cdf_page_index.csv')
+        _cohort=_cohort_index[['review_key','event_group','event_number']].drop_duplicates()
+        if BUILD_CACHED_COMPOSITES:
+            build_cached_physical_composites(_cohort,selected_figures,ERA5_FIGURE_ROOT,
+                COMPOSITE_MANIFEST.parent,fields=REQUIRED_WN2_MAP_FIELDS)
         integrated=build_integrated_casebook(catalog,selected_figures,
             {'summary_pdf':assessment_dir/'collective_summary.pdf'},
             REPORT_DIR/'physical_and_statistics',
@@ -340,10 +348,13 @@ cells.extend([
             include_combined_union=INCLUDE_COMBINED_UNION,
             wn2_fields=WN2_MAP_FIELDS, required_wn2_fields=REQUIRED_WN2_MAP_FIELDS,
             context_placement=CONTEXT_PLACEMENT,
-            required_physical_fields=(('divergence',925),))
+            required_physical_fields=REQUIRED_WN2_MAP_FIELDS,
+            required_lead_days=REQUIRED_LEAD_DAYS,
+            vortex_screen_root=ERA5_FIGURE_ROOT/'vortex_screen')
         print('WN2 casebook:',integrated['pdf'])
         print('Casebook:',integrated['events'],'events;',integrated['pages'],'pages')
         print('Matching composite samples:',REPORT_DIR/'physical_and_statistics/expected_composite_samples.csv')
+        print('Missing inputs and next notebook:',REPORT_DIR/'physical_and_statistics/missing_casebook_inputs.csv')
         print('Saved map coverage:',REPORT_DIR/'physical_and_statistics/wn2_figure_audit.csv')
         print('Additional statistical visualizations remain in Notebook 37 additional_diagnostics.pdf.')
     ''','integrated-build'),

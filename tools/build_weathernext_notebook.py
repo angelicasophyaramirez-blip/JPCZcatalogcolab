@@ -241,9 +241,8 @@ cells = [
     ## 7 · Optional: export the catalog after the pilot works
 
     Leave this off while checking the first event. To run later, set `RUN_BATCH = True`.
-    This keeps the **last displayed pilot's native member label**. The default batch requests
-    **derived 925-hPa divergence and 500-hPa geopotential height**, with three leads
-    and one overview per event. Existing matching figures and regional caches are reused.
+    The explicit BATCH_MEMBER label selects a fixed native ensemble member; inspect a pilot first. The default batch requests
+    **derived 925-hPa divergence and 500-hPa geopotential height**, with seven leads (1, 3, 5, 7, 8, 9, 10 days). Each missing field/lead is checkpointed independently. Existing matching figures and regional caches are reused.
     Set BATCH_FIELDS to None to use both displayed pilot rows, or list the fields/levels/domains
     you want. Field selection does not change the selected member or the onset target.
     Negative divergence is convergence; values retain their signs.
@@ -262,9 +261,13 @@ cells = [
         {'field':'height', 'level':500, 'domain':(125.,145.,33.,47.)},
     ]
     BATCH_EVENT_GROUP = 'All'  # 'Vortex', 'Non-vortex', or 'Unknown'; independent of the browser filter.
+    BATCH_LEAD_DAYS = [1,3,5,7,8,9,10]
+    BATCH_MEMBER = 0  # Exact native member label; maps are not ensemble means.
     if RUN_BATCH:
-        display(export_catalog_single_member(browser, limit=BATCH_LIMIT, fields=BATCH_FIELDS,
-            job_runner=make_forecast_job_runner(archive), event_group=BATCH_EVENT_GROUP))
+        _batch_catalog=catalog if BATCH_EVENT_GROUP=='All' else catalog.loc[catalog.apply(vortex_classification,axis=1).eq(BATCH_EVENT_GROUP)]
+        if BATCH_LIMIT is not None:_batch_catalog=_batch_catalog.head(BATCH_LIMIT)
+        display(export_catalog_map_leads(_batch_catalog,archive,OUTPUT_DIR,member=BATCH_MEMBER,fields=BATCH_FIELDS,
+            lead_days=BATCH_LEAD_DAYS,job_runner=make_forecast_job_runner(archive)))
     else:
         print('Batch is off. Use the browser to validate one event first.')
     """),

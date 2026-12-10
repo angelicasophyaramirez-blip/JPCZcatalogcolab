@@ -47,7 +47,7 @@ The seven-lead CSV/figure exports live under
 `weathernext2_ensemble_verification/lead_sets/days_1_3_5_7_8_9_10/catalog/`.
 The original `.../catalog/` three-lead files are retained. Physical checkpoint
 identities do not depend on the set of requested leads, allowing exact reuse.
-Notebook 36 retains its existing map defaults.
+Notebook 36 adds missing maps for all seven leads, retaining matching older maps.
 
 The default fields are signed 925-hPa divergence and 500-hPa geopotential height
 in metres, each using all 64 members. Height has no binary threshold: rank
@@ -90,7 +90,7 @@ Notebook 39 now builds two independent PDFs from Drive:
   has no WN2 date filter or dependency on Notebook 37. Missing phases are recorded
   in `manual_figure_audit.csv` and stay visible in the PDF.
 - `physical_and_statistics/notebook37_physical_and_statistics_casebook.pdf`:
-  the saved verification cohort, with peak Notebook 35 context, saved Notebook 36
+  the saved verification cohort, with -12/peak/+12 Notebook 35 context, saved Notebook 36
   forecast maps, matching composites and Notebook 37 statistics/CDFs. Fields are
   discovered automatically; the requested map checks are divergence at 925 hPa and
   geopotential height at 500 hPa. Missing fields are listed without retrieving them.
@@ -114,7 +114,7 @@ Notebook 39 always reads saved files only, even when union pages are enabled.
 
 The WN2 product joins exactly the events in Notebook 37's CDF index:
 
-1. Saved physical figures at the catalog peak, keeping Notebook 35's full cloud,
+1. Saved physical figures at catalog peak-12 h, peak and peak+12 h, keeping Notebook 35's full cloud,
    precipitation and circulation overview intact.
 2. Each field's saved Notebook 36 maps, matching field/level composites,
    group-level regional statistics and individual event CRPS/CDF pages together.
@@ -125,9 +125,7 @@ The WN2 product joins exactly the events in Notebook 37's CDF index:
 
 Peak physical maps are not relabelled as simultaneous with Notebook 37's
 onset-aligned verification target. Group histograms are not recalculated from a
-single event. `CONTEXT_PLACEMENT='once_per_category'` is the default: it avoids
-repeated group pages while retaining every event's physical figures, matching
-composites and CDFs. `per_event` optionally repeats the statistical context.
+single event. `CONTEXT_PLACEMENT='front'` is the default: aggregate statistics and matched physical composites appear once before all individual cases. The older placements remain optional.
 The final Notebook 39 cell automatically starts downloading both saved PDFs and
 offers separate retry buttons. It can run on its own after a reconnect, mounting
 Drive and reopening existing reports without rebuilding them.
@@ -157,8 +155,7 @@ Drive and reopening existing reports without rebuilding them.
    explicitly unverified; they are not reported as absent.
 4. Notebook 36's batch now selects divergence at 925 hPa and **height** at 500 hPa
    in metres (not native geopotential in m2/s2). Validate a pilot member before
-   enabling its batch. It retains the selected member and its original 1/5/10-day
-   map leads; this does not create seven-lead, 64-member maps.
+   enabling its batch. BATCH_MEMBER explicitly selects the member. Seven map leads are exported independently; completed matching maps are reused before archive access. These are selected-member maps, not 64-member means.
 5. Refresh Notebook 37 in Catalog mode with an open study end and
    `LOAD_SAVED_RESULTS_ONLY=False` to resume missing inputs for new events.
    Union stages remain off; then regenerate section 9. The sample count can change.
@@ -185,3 +182,28 @@ the composite audit. All per-event report replacements are atomic and resumable.
 Notebook 40 archives observations independently of event occurrence. Notebook 38's
 date-search cell refreshes links to already saved station observations without
 requesting JMA data or changing catalog detection. See `jma-coastal-stations.md`.
+
+## Reusable report completion checks
+
+Notebook 39 saves selected_figure_inventory.csv and writes casebook_readiness.csv
+and missing_casebook_inputs.csv with a producer notebook for every missing phase,
+map lead, case-score field or newly catalogued verification identity. A catalog
+extension absent from the saved CDF cohort is explicitly listed on the opening
+page; it is not silently considered verified.
+
+With BUILD_CACHED_COMPOSITES=True, current-cohort All/Vortex/Non-vortex triptychs
+are made from compatible saved regional grids only. All requested events and
+phases are required. Means retain signed divergence and zero values; grid counts,
+standard deviations, exact sample keys, source products and definitions are saved.
+Notebook 35 divergence uses its saved MetPy diagnostic; Notebook 37's spherical
+diagnostic is separate. These physical composites are not forecast verification.
+Legacy cluster composites are never relabelled as the current event categories.
+Missing/incompatible grids stay in composite_grid_audit.csv; run the listed
+producer notebook to supply them, then regenerate Notebook 39. Managed composites
+live in composites/current_verification_cohort/ and preserve older exports.
+
+The case header includes the saved full vortex-screen window and detection hours,
+so an off-peak association is visible even if no low appears on the peak map.
+Threshold choice for binary reliability/Brier/ROC remains an advisor decision.
+IMERG and station coverage must be read from their source metadata; saved figure
+existence alone does not establish precipitation or station availability.

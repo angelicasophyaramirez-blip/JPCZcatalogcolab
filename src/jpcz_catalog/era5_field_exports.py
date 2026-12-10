@@ -368,7 +368,7 @@ def export_era5_field_job(job,output_root,grid_index=(),*,allow_download=True,al
         event_end=job['event_end'],event_peak=job['event_peak'],event_key=job['event_key'],source='ERA5',
         field=spec.key,level_hpa=spec.level,domain=json.dumps(job['domain']),definition='instantaneous',units=spec.units,
         time_role=job['time_role'],offset_hours=job['offset_hours'],valid_time=job['valid_time'],figure=str(pdf),
-        png=str(png),reference_product=product,archive_revision=revision,source_store=job['source_store'],
+        png=str(png),grid_file=str(grid_path),reference_product=product,archive_revision=revision,source_store=job['source_store'],
         cache_source=cache_source,status='cached_grid' if cache_source!='retrieved_missing' else 'computed',
         display_min=spec.limits[0],display_max=spec.limits[1],metadata_file=str(marker),
         render_style=HEIGHT_RENDER_STYLE if spec.key=='height' else 'shading_v1')

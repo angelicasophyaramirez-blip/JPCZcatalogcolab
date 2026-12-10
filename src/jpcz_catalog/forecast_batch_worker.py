@@ -16,7 +16,7 @@ def main():
             resource.setrlimit(resource.RLIMIT_AS,(limit,hard))
         import pandas as pd
         from google.oauth2.credentials import Credentials
-        from jpcz_catalog.weathernext_atlas import GoogleCloudArchive,FieldSpec,event_panels,export_event
+        from jpcz_catalog.weathernext_atlas import GoogleCloudArchive,FieldSpec,event_panels,export_event,export_single_forecast_map
         from jpcz_catalog.ensemble_verification import open_verification_era5,era5_polygon_values,forecast_polygon_values
         archive=GoogleCloudArchive(Credentials(request.pop('token')),request['project'],
             root=request['root'],overrides=request['overrides'],lazy_indexing=True,
@@ -34,6 +34,13 @@ def main():
             data=forecast_polygon_values(archive,payload['request'],spec=spec(payload['spec']),group_cache=payload['group_cache'],
                 member_start=payload['member_start'],member_stop=payload['member_stop'],
                 **({'include_union':True} if payload.get('include_union') else {}))
+        elif request['kind']=='atlas_panel':
+            row=pd.Series(payload['row'])
+            for name in ('event_start','event_end','event_peak','target_valid_time'):
+                if name in row:row[name]=pd.Timestamp(row[name])
+            for name in ('init_time','valid_time'):payload['request'][name]=pd.Timestamp(payload['request'][name])
+            data=export_single_forecast_map(archive,Path(payload['cache_dir']),row,payload['request'],payload['member'],
+                spec(payload['spec']),payload['domain'],Path(payload['output_dir']))
         elif request['kind']=='atlas':
             row=pd.Series(payload['row'])
             for name in ('event_start','event_end','event_peak','target_valid_time'):row[name]=pd.Timestamp(row[name])

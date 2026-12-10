@@ -233,3 +233,21 @@ def test_notebook37_saved_native_wind_run_displays_and_keeps_base_directory(tmp_
     exec(compile(source,'notebook37_run_cell','exec'),env)
     exec(compile(source,'notebook37_run_cell','exec'),env)
     assert calls==[tmp_path,tmp_path]
+
+
+def test_seven_lead_map_extension_reuses_existing_three_and_checkpoints_only_missing(tmp_path):
+    row=row_fixture.__wrapped__();archive=FakeArchive()
+    pilot=make_panels(row,tmp_path/'cache',member=2)
+    atlas.export_event(pilot,row,tmp_path/'figures',features=False)
+    archive.run=lambda *a:(_ for _ in ()).throw(AssertionError('Saved maps must not open archive'))
+    jobs=[]
+    def runner(kind,payload):
+        assert kind=='atlas_panel'
+        jobs.append((payload['spec']['key'],payload['request']['lead_days']))
+        return {'figure':'new.pdf','output_dir':'new'}
+    result=atlas.export_catalog_map_leads(pd.DataFrame([row]),archive,tmp_path,member=2,
+        fields=[dict(field=p['spec'].key,level=p['spec'].level,limits=p['spec'].limits,palette=p['spec'].palette,domain=p['domain']) for p in (pilot[0],pilot[3])],
+        job_runner=runner,progress=lambda _:None)
+    assert result.status.value_counts().to_dict()=={'complete':8,'cached':6}
+    assert {lead for _,lead in jobs}=={3,7,8,9}
+    assert len(pd.read_csv(tmp_path/'map_lead_progress.csv'))==14
