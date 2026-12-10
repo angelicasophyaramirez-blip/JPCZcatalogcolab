@@ -87,9 +87,36 @@ def build_cached_physical_composites(cohort,assets,era5_root,destination,*,field
     events=cohort.copy();events['canonical_key']=events.review_key.map(_composite_key)
     data=assets.copy();data['canonical_key']=data.event_key.map(_composite_key)
     manifest=[];audit=[]
+    previous=pd.read_csv(out/'composite_figure_manifest.csv').fillna('').to_dict('records') if (out/'composite_figure_manifest.csv').is_file() else []
     for field,level in fields:
+        field_events=events
+        if 'field' in events and 'pressure_hpa' in events:
+            field_events=events.loc[events.field.eq(field)&pd.to_numeric(events.pressure_hpa,errors='coerce').eq(level)].drop_duplicates('canonical_key')
+        reusable=[]
+        for group in ('All','Vortex','Non-vortex'):
+            members=field_events if group=='All' else field_events.loc[field_events.event_group.eq(group)]
+            keys=sorted(members.canonical_key.unique())
+            if not keys:continue
+            signature=_composite_signature(keys)
+            for row in previous:
+                try:
+                    if row['field']!=field or int(row['level_hpa'])!=level or row['event_group']!=group or row['sample_signature']!=signature:continue
+                    pdf=Path(row['figure']);state=json.loads(pdf.with_name('complete.json').read_text())
+                    if state['offsets']!=list(offsets) or state['keys']!=keys or state.get('field')!=field or int(state.get('level_hpa',-1))!=level or state.get('group')!=group:continue
+                    if len(state.get('sources',[]))!=len(keys)*len(offsets):continue
+                    if not pdf.is_file() or not Path(row['grid_file']).is_file():continue
+                    if not all(Path(source['path']).is_file() and Path(source['path']).stat().st_mtime_ns==source['mtime_ns'] and Path(source['path']).stat().st_size==source['bytes'] for source in state['sources']):continue
+                    reusable.append(row);break
+                except (OSError,ValueError,KeyError,TypeError):continue
+        expected_groups=sum(bool(len(field_events if group=='All' else field_events.loc[field_events.event_group.eq(group)])) for group in ('All','Vortex','Non-vortex'))
+        if expected_groups and len(reusable)==expected_groups:
+            manifest.extend(reusable)
+            for event in field_events.to_dict('records'):
+                for offset in offsets:audit.append(dict(event_number=int(event['event_number']),event_key=event['canonical_key'],field=field,level_hpa=level,offset_hours=offset,status='saved_grid',error='Sealed composite reused; exact source-file stamps unchanged.'))
+            progress(f'Composite {field} {level}: all current cohort exports reused; no grid reads')
+            continue
         phase_grids={};provenance={}
-        for event in events.to_dict('records'):
+        for event in field_events.to_dict('records'):
             key=event['canonical_key']
             for offset in offsets:
                 found=data.loc[data.canonical_key.eq(key)&data.source.eq('ERA5')&data.field.eq(field)
@@ -105,7 +132,7 @@ def build_cached_physical_composites(cohort,assets,era5_root,destination,*,field
                 audit.append(dict(event_number=int(event['event_number']),event_key=key,field=field,level_hpa=level,
                     offset_hours=offset,status='saved_grid' if (key,offset) in phase_grids else 'missing_or_incompatible',error='' if (key,offset) in phase_grids else error))
         for group in ('All','Vortex','Non-vortex'):
-            group_events=events if group=='All' else events.loc[events.event_group.eq(group)]
+            group_events=field_events if group=='All' else field_events.loc[field_events.event_group.eq(group)]
             keys=sorted(group_events.canonical_key)
             if not keys or any((key,offset) not in phase_grids for key in keys for offset in offsets):
                 progress(f'Composite {field} {level} | {group}: incomplete cached phases; see composite_grid_audit.csv');continue

@@ -224,6 +224,14 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
     signatures=pd.DataFrame(signature_rows)
     signatures.to_csv(out/'expected_composite_samples.csv',index=False)
     signature_lookup=signatures.set_index('event_group').sample_signature.to_dict()
+    field_signature_lookup={};field_signature_rows=[]
+    for (field,level),block in cdf_index.groupby(['field','pressure_hpa']):
+        for group in ('All','Vortex','Non-vortex','Unknown'):
+            subset=block if group=='All' else block.loc[block.event_group.eq(group)]
+            keys=subset.canonical_key.unique();expected=cohort_signature(keys)
+            field_signature_lookup[field,int(level),group]=expected
+            field_signature_rows.append(dict(field=field,level_hpa=int(level),event_group=group,cases=len(keys),sample_signature=expected))
+    pd.DataFrame(field_signature_rows).to_csv(out/'expected_composite_field_samples.csv',index=False)
     readiness=audit_casebook_readiness(catalog,assets,cdf_index,out,selected_event_keys=selected_event_keys,
         fields=required_wn2_fields,lead_days=required_lead_days,physical_offsets=physical_offsets)
     observations=data.loc[data.get('kind',pd.Series('',index=data.index)).eq('notebook35_six_panel')].copy()
@@ -274,7 +282,11 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
             if row.get('sample_keys'): sample=cohort_signature(json.loads(row['sample_keys']))
             file=Path(row['figure'])
             if not file.is_absolute():file=Path(composite_manifest).parent/file
-            status='saved' if sample==signature_lookup[row['event_group']] and file.is_file() else 'sample_unverified_or_missing'
+            expected=signature_lookup[row['event_group']]
+            level=pd.to_numeric(row.get('level_hpa',row.get('pressure_hpa')),errors='coerce')
+            if row.get('field') and pd.notna(level):
+                expected=field_signature_lookup.get((row['field'],int(level),row['event_group']),'unverified_field_sample')
+            status='saved' if sample==expected and file.is_file() else 'sample_unverified_or_missing'
             audit.append(dict(event_number=number,section='composite',figure=str(file),status=status))
             if status=='saved':matching.append((file,row))
         context_pages=summary_index.loc[~summary_index.title.str.startswith('Collective assessment'),'page'].astype(int).tolist()

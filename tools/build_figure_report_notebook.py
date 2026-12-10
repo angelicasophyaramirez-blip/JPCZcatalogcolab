@@ -336,19 +336,20 @@ cells.extend([
         print('WN2 casebook pending: run Notebook 37 section 9 for this lead set. The manual-review PDF is already available.')
     else:
         _cohort_index=pd.read_csv(assessment_dir/'event_cdf_page_index.csv')
-        _cohort=_cohort_index[['review_key','event_group','event_number']].drop_duplicates()
+        _cohort=_cohort_index[['review_key','event_group','event_number','field','pressure_hpa']].drop_duplicates()
+        _report_fields=sorted(set(REQUIRED_WN2_MAP_FIELDS)|{(str(row.field),int(row.pressure_hpa)) for row in _cohort.itertuples()})
         if BUILD_CACHED_COMPOSITES:
             build_cached_physical_composites(_cohort,selected_figures,ERA5_FIGURE_ROOT,
-                COMPOSITE_MANIFEST.parent,fields=REQUIRED_WN2_MAP_FIELDS)
+                COMPOSITE_MANIFEST.parent,fields=_report_fields)
         integrated=build_integrated_casebook(catalog,selected_figures,
             {'summary_pdf':assessment_dir/'collective_summary.pdf'},
             REPORT_DIR/'physical_and_statistics',
             composite_manifest=COMPOSITE_MANIFEST,
             selected_event_keys=events.event_key,
             include_combined_union=INCLUDE_COMBINED_UNION,
-            wn2_fields=WN2_MAP_FIELDS, required_wn2_fields=REQUIRED_WN2_MAP_FIELDS,
+            wn2_fields=WN2_MAP_FIELDS, required_wn2_fields=_report_fields,
             context_placement=CONTEXT_PLACEMENT,
-            required_physical_fields=REQUIRED_WN2_MAP_FIELDS,
+            required_physical_fields=_report_fields,
             required_lead_days=REQUIRED_LEAD_DAYS,
             vortex_screen_root=ERA5_FIGURE_ROOT/'vortex_screen',
             station_match_file=DRIVE_ROOT/'jma_coastal_station_archive/event_station_matches.csv')

@@ -218,3 +218,10 @@ The integrated PDF includes an observation/composite coverage page and exports
 observation_data_coverage.csv. Its presence does not claim that IMERG or JMA was
 available. A current catalog/category change conflicting with saved statistics
 stops the report and identifies Notebook 37 as the required refresh.
+
+Additional fields already verified by Notebook 37 are automatically added to
+Notebook 39's requested coverage checks and cached-composite list. Each composite
+matches that field's own exact CDF cohort; it does not borrow the union of all
+field samples. A sealed composite is reused without reading its grids again when
+its cohort and every source-file stamp are unchanged. Changed or unavailable
+inputs invalidate that reuse and remain explicit audit entries.

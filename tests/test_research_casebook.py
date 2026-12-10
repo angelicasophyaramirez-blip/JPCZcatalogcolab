@@ -281,3 +281,27 @@ def test_casebook_keeps_peak_timing_and_group_context_distinct_and_refreshes(tmp
     assert limited['events']==1 and limited['verification_cohort_events']==2
     expected=pd.read_csv(out/'expected_composite_samples.csv')
     assert expected.loc[expected.event_group.eq('All'),'cases'].iloc[0]==2
+
+
+def test_composite_matches_field_sample_instead_of_union_of_all_field_cases(tmp_path):
+    events=[];cdfs=[]
+    assessment=tmp_path/'assessment';assessment.mkdir()
+    pdf(assessment/'collective_summary.pdf','FIELD-SPECIFIC SUMMARIES')
+    pd.DataFrame([dict(page=1,title='height 500 hPa | Coastal wedge | 1 days')]).to_csv(assessment/'summary_page_index.csv',index=False)
+    for number,field,level in ((1,'height',500),(2,'divergence',925)):
+        event=dict(event_number=number,event_start=f'2023-01-0{number}T00:00Z',event_end=f'2023-01-0{number}T12:00Z',event_peak=f'2023-01-0{number}T06:00Z')
+        key='|'.join(event[name] for name in ('event_start','event_end','event_peak'));event['review_key']=key;events.append(event)
+        cdf=assessment/f'case{number}.pdf';pdf(cdf,f'CASE {number}')
+        cdfs.append(dict(review_key=key,event_number=number,event_group='Vortex',field=field,pressure_hpa=level,polygon='Coastal wedge',pdf=str(cdf)))
+    pd.DataFrame(cdfs).to_csv(assessment/'event_cdf_page_index.csv',index=False)
+    good=tmp_path/'good.pdf';pdf(good,'HEIGHT ONE-CASE COMPOSITE')
+    wrong=tmp_path/'wrong.pdf';pdf(wrong,'WRONG TWO-CASE HEIGHT COMPOSITE')
+    manifest=tmp_path/'composites.csv'
+    pd.DataFrame([dict(figure=str(good),event_group='All',field='height',level_hpa=500,sample_signature=cohort_signature([events[0]['review_key']])),
+        dict(figure=str(wrong),event_group='All',field='height',level_hpa=500,sample_signature=cohort_signature([e['review_key'] for e in events]))]).to_csv(manifest,index=False)
+    assets=pd.DataFrame(columns=['event_key','source','field','level_hpa','offset_hours','figure'])
+    result=build_integrated_casebook(pd.DataFrame(events),assets,{'summary_pdf':assessment/'collective_summary.pdf'},tmp_path/'report',composite_manifest=manifest,required_physical_fields=(),progress=lambda _:None)
+    text='\n'.join(p.extract_text() for p in PdfReader(result['pdf']).pages)
+    assert text.count('HEIGHT ONE-CASE COMPOSITE')==1 and 'WRONG TWO-CASE HEIGHT COMPOSITE' not in text
+    samples=pd.read_csv(tmp_path/'report/expected_composite_field_samples.csv')
+    assert samples.loc[samples.field.eq('height')&samples.event_group.eq('All'),'cases'].tolist()==[1]
