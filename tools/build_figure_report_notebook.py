@@ -295,6 +295,21 @@ for item in cells:
             '\nIntact Notebook 35 phase figures are collected for every selected manual-review event. '
             'No WN2 eligibility filter applies. Missing phases stay visible. Changed saved figures '
             'refresh their event pages; unchanged pages are reused.\n']
+# One entry point to the current upstream notebooks; no need to hunt through old tabs.
+_intro=next(item for item in cells if item['id']=='report-intro')
+_link_root='https://colab.research.google.com/github/angelicasophyaramirez-blip/JPCZcatalogcolab/blob/bd3592489056714a288a46a8e0bdd3937af07b06/notebooks/'
+_intro['source']+=['\n## Future new-case refresh order\n',
+    '\nCurrent completed results can be collected here directly. For new cases, use the upstream order below. Each producer reuses compatible saved work.\n\n',
+    '| Order | Notebook | What to run |\n|---|---|---|\n']
+for number,name,description in (
+    (38,'38_update_winter_catalog.ipynb','Extend the detector catalog; use its availability and pending-data checks.'),
+    (35,'35_imerg_manual_case_review.ipynb','Enable RUN_BATCH for new/changed physical phases and full-window vortex screening. Retry old observation gaps separately with BATCH_RETRY_INCOMPLETE=True.'),
+    (41,'41_era5_event_field_exports.ipynb','Export missing additional ERA5 fields and the labelled WN2-matched target.'),
+    (36,'36_weathernext2_jpcz_forecast_atlas.ipynb','Enable RUN_BATCH; choose fields/member. Seven lead maps checkpoint independently.'),
+    (37,'37_weathernext2_ensemble_verification.ipynb','LOAD_SAVED_RESULTS_ONLY=False resumes missing field/member/lead inputs. Finish reference/CRPSS stages and section 9. Union stays off.'),
+    (39,'39_saved_event_figure_report.ipynb','Collect saved maps, exact-cohort composites and statistics into both PDFs. No weather retrieval.')):
+    _intro['source'].append(f'| {number} | [Open {number}]({_link_root}{name}) | {description} |\n')
+_intro['source'].append('\nNotebook 40 is the separate station archive. Notebook 42 is a one-time repair for old height contours, not a routine rerun.\n')
 cells.extend([
     cell('markdown','''
     ## 7 - Physical cases, matching composites and Notebook 37 figures

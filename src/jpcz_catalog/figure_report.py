@@ -205,7 +205,7 @@ def scan_saved_figures(era5_root, wn2_root, manifest_paths=()):
     manifests = {Path(p) for p in manifest_paths}
     for root in (era5_root, wn2_root):
         for folder,dirs,files in __import__('os').walk(root):
-            dirs[:]=[name for name in dirs if name not in ('map_cache','regional_cache','vortex_screen','input_cache','events','review_downloads')]
+            dirs[:]=[name for name in dirs if name not in ('map_cache','regional_cache','vortex_screen','input_cache','review_downloads')]
             if 'figure_manifest.csv' in files:manifests.add(Path(folder)/'figure_manifest.csv')
     for path in sorted(manifests):
         try:

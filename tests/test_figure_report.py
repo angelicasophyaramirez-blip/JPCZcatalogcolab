@@ -198,3 +198,14 @@ def test_zero_saved_files_stops_before_creating_empty_report(tmp_path):
     events, chosen = prepare_report_inventory(catalog(), assets)
     with pytest.raises(ValueError, match='No saved figure files'):
         build_figure_report(events, chosen, tmp_path / 'report')
+
+
+def test_saved_producer_manifest_under_events_folder_is_discovered(tmp_path):
+    era,wn=fixtures(tmp_path);old=era/'figure_manifest.csv';frame=pd.read_csv(old)
+    frame['figure']=frame.figure.map(lambda name:str(era/name))
+    nested=era/'events'/'new_field';nested.mkdir(parents=True)
+    frame.to_csv(nested/'figure_manifest.csv',index=False);old.unlink()
+    assets,issues=scan_saved_figures(era,wn)
+    assert issues.empty
+    assert len(assets.loc[assets.source.eq('ERA5')])==3
+    assert assets.file_exists.all()
