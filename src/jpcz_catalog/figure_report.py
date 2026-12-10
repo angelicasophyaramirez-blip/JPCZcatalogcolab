@@ -17,7 +17,8 @@ LEADS = (24, 120, 240)
 SUPPORTED_SAVED_FORECAST_LEADS = (24, 72, 120, 168, 192, 216, 240)
 ASSET_COLUMNS = ['event_key', 'event_number', *DATES, 'source', 'field', 'level_hpa',
                  'domain', 'definition', 'units', 'offset_hours', 'lead_hours', 'member',
-                 'valid_time', 'init_time', 'time_role', 'status', 'figure', 'kind', 'metadata_file']
+                 'valid_time', 'init_time', 'time_role', 'status', 'figure', 'kind', 'metadata_file',
+                 'imerg_status','accumulation_status','satellite_status','cloud_rgb_satellite_status','era5_map_status']
 FIELD_NAMES = {'divergence': 'Horizontal divergence', 'ertel_pv': 'Ertel potential vorticity',
                'height': 'Geopotential height', 'geopotential': 'Geopotential',
                'winds': 'Wind speed / vectors', 'u': 'Zonal wind', 'v': 'Meridional wind',
@@ -78,6 +79,8 @@ def _asset(row, source, field, level, figure, metadata, **extra):
     result.update(event_key=report_event_key(row), event_number=_number(row.get('event_number')),
                   source=source, field=field, level_hpa=_number(level), figure=str(figure),
                   metadata_file=str(metadata), kind='standalone', status=_text(row.get('status')) or 'saved')
+    for name in ('imerg_status','accumulation_status','satellite_status','cloud_rgb_satellite_status','era5_map_status'):
+        result[name]=_text(row.get(name))
     result.update(extra)
     return result
 

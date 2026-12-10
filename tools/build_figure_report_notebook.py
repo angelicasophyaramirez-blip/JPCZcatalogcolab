@@ -350,7 +350,8 @@ cells.extend([
             context_placement=CONTEXT_PLACEMENT,
             required_physical_fields=REQUIRED_WN2_MAP_FIELDS,
             required_lead_days=REQUIRED_LEAD_DAYS,
-            vortex_screen_root=ERA5_FIGURE_ROOT/'vortex_screen')
+            vortex_screen_root=ERA5_FIGURE_ROOT/'vortex_screen',
+            station_match_file=DRIVE_ROOT/'jma_coastal_station_archive/event_station_matches.csv')
         print('WN2 casebook:',integrated['pdf'])
         print('Casebook:',integrated['events'],'events;',integrated['pages'],'pages')
         print('Matching composite samples:',REPORT_DIR/'physical_and_statistics/expected_composite_samples.csv')

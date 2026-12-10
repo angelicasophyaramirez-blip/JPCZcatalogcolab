@@ -118,3 +118,20 @@ def test_vortex_scan_checkpoints_each_hour_and_resumes_only_missing_hours(tmp_pa
     resumed.clear()
     ns['load_vortex_hourly'](start,end)
     assert not resumed
+
+
+def test_incomplete_cached_map_retries_only_its_hour_and_does_not_freeze_missing_source(tmp_path):
+    source=winds(1)
+    ns=notebook_functions({'load_era5','window_bounds','cache_id'})
+    ns.update(era5=source,CACHE_DIR=tmp_path,DOMAIN=(125,145,33,47),
+              IMERG_PRODUCT='test',IMERG_VERSION='07',MIN_PIXEL_TEMPORAL_COVERAGE=.9)
+    hour=pd.Timestamp(source.time.values[0]);good=ns['load_era5'](hour,1)
+    path=tmp_path/f"era5_{ns['cache_id'](hour,1)}.nc"
+    broken=good.copy(deep=True);broken['divergence'][:]=np.nan;broken.to_netcdf(path)
+    fixed=ns['load_era5'](hour,1)
+    np.testing.assert_array_equal(fixed.divergence,good.divergence)
+    broken.to_netcdf(path);before=path.read_bytes()
+    ns['era5']=source.copy(deep=True);ns['era5']['u_component_of_wind'][:]=np.nan
+    with pytest.raises(RuntimeError,match='source remains incomplete'):
+        ns['load_era5'](hour,1)
+    assert path.read_bytes()==before

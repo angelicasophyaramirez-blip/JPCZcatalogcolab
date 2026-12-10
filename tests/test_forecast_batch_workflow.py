@@ -251,3 +251,26 @@ def test_seven_lead_map_extension_reuses_existing_three_and_checkpoints_only_mis
     assert result.status.value_counts().to_dict()=={'complete':8,'cached':6}
     assert {lead for _,lead in jobs}=={3,7,8,9}
     assert len(pd.read_csv(tmp_path/'map_lead_progress.csv'))==14
+
+
+def test_map_preflight_preserves_member_zero_in_csv_metadata(tmp_path):
+    row=row_fixture.__wrapped__();request=atlas.forecast_requests(row).iloc[0].to_dict()
+    spec=atlas.FIELD_PRESETS['height'];domain=(125.,145.,33.,47.);figure=tmp_path/'map.pdf';figure.write_bytes(b'existing')
+    record=dict(review_key=row.review_key,member=0,field='height',level_hpa=500.,init_time=atlas.iso_utc(request['init_time']),
+        valid_time=atlas.iso_utc(request['valid_time']),plot_style_version=atlas.PLOT_STYLE_VERSION,
+        display_min=4800.,display_max=6000.,palette=spec.palette,units=spec.units,conversion=spec.conversion,
+        domain=json.dumps(domain),figure=str(figure),**atlas.vortex_label_metadata(row))
+    record['vortex_detected']=''  # CSV stores unknown None as empty.
+    assert atlas.find_saved_forecast_map([record],row,request,0,spec,domain)==str(figure)
+
+
+def test_small_serial_map_groups_keep_individual_failures_and_checkpoints(tmp_path):
+    row=row_fixture.__wrapped__();calls=[]
+    def runner(kind,payload):
+        assert kind=='atlas_panels';calls.append(len(payload['jobs']))
+        return {'results':[{'error':'missing source'} if i==0 else {'figure':'saved.pdf'} for i,_ in enumerate(payload['jobs'])]}
+    result=atlas.export_catalog_map_leads(pd.DataFrame([row]),FakeArchive(),tmp_path,
+        fields=[dict(field='height',level=500)],lead_days=[1,3,5,7,8],job_runner=runner,jobs_per_worker=4,progress=lambda _:None)
+    assert calls==[4,1]
+    assert result.status.tolist()==['failed','complete','complete','complete','failed']
+    assert pd.read_csv(tmp_path/'map_lead_progress.csv').status.tolist()==result.status.tolist()

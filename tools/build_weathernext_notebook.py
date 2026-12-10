@@ -262,12 +262,13 @@ cells = [
     ]
     BATCH_EVENT_GROUP = 'All'  # 'Vortex', 'Non-vortex', or 'Unknown'; independent of the browser filter.
     BATCH_LEAD_DAYS = [1,3,5,7,8,9,10]
+    BATCH_MAPS_PER_WORKER = 4  # Serial small maps, then recycle the worker; each figure still saves independently.
     BATCH_MEMBER = 0  # Exact native member label; maps are not ensemble means.
     if RUN_BATCH:
         _batch_catalog=catalog if BATCH_EVENT_GROUP=='All' else catalog.loc[catalog.apply(vortex_classification,axis=1).eq(BATCH_EVENT_GROUP)]
         if BATCH_LIMIT is not None:_batch_catalog=_batch_catalog.head(BATCH_LIMIT)
         display(export_catalog_map_leads(_batch_catalog,archive,OUTPUT_DIR,member=BATCH_MEMBER,fields=BATCH_FIELDS,
-            lead_days=BATCH_LEAD_DAYS,job_runner=make_forecast_job_runner(archive)))
+            lead_days=BATCH_LEAD_DAYS,job_runner=make_forecast_job_runner(archive),jobs_per_worker=BATCH_MAPS_PER_WORKER))
     else:
         print('Batch is off. Use the browser to validate one event first.')
     """),

@@ -93,11 +93,13 @@ def build_manual_review_casebook(catalog, assets, destination, *, progress=print
     if len(data):
         data['canonical_key']=data.event_key.map(canonical_case_key)
         data=data.loc[data.source.eq('ERA5') & data.kind.eq('notebook35_six_panel')].copy()
+        data['_preferred']=data.figure.str.contains('/batch_evolution/',regex=False).astype(int)+2*data.figure.str.contains('/era5_repaired_phases/',regex=False).astype(int)
+        data=data.sort_values('_preferred',kind='stable').drop_duplicates(['canonical_key','offset_hours'],keep='last').drop(columns='_preferred')
     index=[];audit=[]
     for event in events.to_dict('records'):
         key=event['canonical_key'];number=int(event['event_number'])
         selected=data.loc[data.canonical_key.eq(key)].copy() if len(data) else data
-        records=selected.astype(object).where(selected.notna(),'').to_dict('records')
+        records=selected.drop(columns=['imerg_status','accumulation_status','satellite_status','cloud_rgb_satellite_status','era5_map_status'],errors='ignore').astype(object).where(selected.drop(columns=['imerg_status','accumulation_status','satellite_status','cloud_rgb_satellite_status','era5_map_status'],errors='ignore').notna(),'').to_dict('records')
         signature=hashlib.sha256(json.dumps(dict(version=1,key=key,number=number,records=records,
             files=[_casebook_stamp(row['figure']) for row in records]),sort_keys=True,default=str).encode()).hexdigest()
         stem=out/'events'/f'event_{number:04d}_{hashlib.sha256(key.encode()).hexdigest()[:12]}'
@@ -166,7 +168,7 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
                               required_physical_fields=(('divergence',925),('height',500)),
                               selected_event_keys=None, include_combined_union=True,
                               wn2_fields=None, required_wn2_fields=(), required_lead_days=(),
-                              physical_offsets=(-12,0,12), vortex_screen_root=None, progress=print):
+                              physical_offsets=(-12,0,12), vortex_screen_root=None, station_match_file=None, progress=print):
     """Shared summaries first, then observation/maps and case CDFs per event.
 
     Matching composites require event_group and either sample_keys (a JSON list)
@@ -196,6 +198,11 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
     events=events.loc[events.canonical_key.isin(selected_keys)].copy()
     groups=cdf_index[['canonical_key','event_group']].drop_duplicates()
     if groups.canonical_key.duplicated().any(): raise ValueError('Conflicting saved event categories.')
+    if 'event_group' in events:
+        check=events[['canonical_key','event_number','event_group']].merge(groups,on='canonical_key',suffixes=('_current','_saved'))
+        stale=check.loc[check.event_group_current.isin(['Vortex','Non-vortex']) & check.event_group_current.ne(check.event_group_saved)]
+        stale.to_csv(out/'stale_event_categories.csv',index=False)
+        if len(stale):raise ValueError('Saved statistics use older event categories for events '+', '.join(map(str,stale.event_number))+'. Refresh Notebook 37 and section 9 before rebuilding this casebook.')
     events=events.drop(columns='event_group',errors='ignore').merge(groups,on='canonical_key',validate='one_to_one')
     cohort_events=events.copy()
     if selected_event_keys is not None:
@@ -219,6 +226,9 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
     signature_lookup=signatures.set_index('event_group').sample_signature.to_dict()
     readiness=audit_casebook_readiness(catalog,assets,cdf_index,out,selected_event_keys=selected_event_keys,
         fields=required_wn2_fields,lead_days=required_lead_days,physical_offsets=physical_offsets)
+    observations=data.loc[data.get('kind',pd.Series('',index=data.index)).eq('notebook35_six_panel')].copy()
+    observation_columns=[c for c in ('catalog_event_number','event_key','offset_hours','imerg_status','accumulation_status','satellite_status','cloud_rgb_satellite_status','era5_map_status','figure') if c in observations]
+    observations[observation_columns].to_csv(out/'observation_data_coverage.csv',index=False)
     audit=[];index=[];category_context=set()
     for event in events.to_dict('records'):
         key=event['canonical_key'];number=int(event['event_number']);group=event['event_group']
@@ -231,7 +241,7 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
             physical['_overview']=~physical.get('kind',pd.Series('',index=physical.index)).eq('notebook35_six_panel')
             physical=physical.sort_values(['_overview','field','level_hpa','offset_hours']).drop(columns='_overview')
             # Prefer batch screen exports over older interactive duplicates of the same phase.
-            physical['_batch']=physical.figure.str.contains('/batch_evolution/',regex=False)
+            physical['_batch']=physical.figure.str.contains('/batch_evolution/',regex=False).astype(int)+2*physical.figure.str.contains('/era5_repaired_phases/',regex=False).astype(int)
             physical=physical.sort_values('_batch').drop_duplicates(
                 ['field','level_hpa','offset_hours','time_role','valid_time'],keep='last').drop(columns='_batch')
             physical=physical.sort_values(['kind','field','level_hpa','offset_hours']) if 'kind' in physical else physical
@@ -446,6 +456,14 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
                 shared_composites[record['figure']]=record
         for file in shared_composites:
             _append_saved_asset(writer,file,'Sample-matched ERA5 composite')
+        data_notes=['Saved phase figures can contain unavailable products. A saved PDF is not proof of complete precipitation or satellite data.',
+            'Read observation_data_coverage.csv for source-product status at each phase. IMERG and satellite gaps remain labelled on the original pages.',
+            'Composites use exact compatible cached physical grids and equal-event means. Sample membership, definitions and source status are recorded in their manifest and NetCDF files.',
+            ('Station matches are available in '+str(station_match_file)+'. Temporal overlap is not a quality or completeness check.' if station_match_file and Path(station_match_file).is_file() else 'No station-match index was supplied or found. Notebook 40 archives stations and matches their times to the catalog; those observations are separate from ERA5/WN2 verification.'),
+            'Legacy Notebook 35 grids may lack ERA5-versus-ERA5T provenance. They remain explicitly unverified on that distinction; they are not promoted to final ERA5.',
+            'Binary reliability, Brier and ROC remain exploratory while the physical threshold is unresolved. Continuous CRPS/CRPSS and ranks do not use that binary cutoff.']
+        writer.add_page(_casebook_text('Observation and composite coverage',data_notes))
+        writer.add_outline_item('Observation and composite coverage',len(writer.pages)-1)
         review_start=len(writer.pages)
         writer.add_page(_casebook_text('Individual event review',[
             f'{len(index)} cases, grouped as Vortex, Non-vortex and Unknown where available; chronological within each category.',

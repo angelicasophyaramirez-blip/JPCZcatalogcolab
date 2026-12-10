@@ -207,3 +207,14 @@ so an off-peak association is visible even if no low appears on the peak map.
 Threshold choice for binary reliability/Brier/ROC remains an advisor decision.
 IMERG and station coverage must be read from their source metadata; saved figure
 existence alone does not establish precipitation or station availability.
+
+Notebook 36 can run four small maps serially per bounded worker, closing each
+figure before the next and recycling the interpreter after the group. Every map
+still saves independently, so interruption resumes from the last complete map.
+Notebook 35 now rejects nonfinite cached map grids and retries only that hour;
+a still-incomplete source cannot replace the previous cache.
+
+The integrated PDF includes an observation/composite coverage page and exports
+observation_data_coverage.csv. Its presence does not claim that IMERG or JMA was
+available. A current catalog/category change conflicting with saved statistics
+stops the report and identifies Notebook 37 as the required refresh.

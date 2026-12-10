@@ -1032,14 +1032,17 @@ def export_single_forecast_map(archive,cache_dir,row,request,member,spec,domain,
 
 
 def export_catalog_map_leads(catalog,archive,output_dir,*,member=0,fields=None,
-                             lead_days=(1,3,5,7,8,9,10),job_runner=None,progress=print):
+                             lead_days=(1,3,5,7,8,9,10),job_runner=None,jobs_per_worker=1,progress=print):
     """Cache-first field/lead jobs; adding a field never invalidates completed fields."""
     fields=fields or [{'field':'divergence','level':925},{'field':'height','level':500}]
     if not lead_days or any(int(day)!=day or day<=0 or day>15 for day in lead_days):
         raise ValueError('Choose distinct integer forecast days in 1–15.')
     if len(set(lead_days))!=len(lead_days):raise ValueError('Duplicate forecast leads.')
     root=Path(output_dir);figures=root/'figures';figures.mkdir(parents=True,exist_ok=True)
-    saved=saved_forecast_map_records(figures);records=[]
+    if jobs_per_worker not in (1,2,4):raise ValueError('Choose 1, 2 or 4 serial map jobs per bounded worker.')
+    saved=saved_forecast_map_records(figures);records=[];pending=[]
+    def checkpoint():
+        temporary=root/'map_lead_progress.tmp.csv';pd.DataFrame(records).to_csv(temporary,index=False);temporary.replace(root/'map_lead_progress.csv')
     for _,row in catalog.iterrows():
         for config in fields:
             base=FIELD_PRESETS[config['field']];level=config.get('level',base.level)
@@ -1056,13 +1059,26 @@ def export_catalog_map_leads(catalog,archive,output_dir,*,member=0,fields=None,
                     else:
                         payload=dict(row=row.to_dict(),request=request,member=member,spec=spec.__dict__,domain=domain,
                             cache_dir=str(root/'regional_cache'),output_dir=str(figures))
-                        result=job_runner('atlas_panel',payload) if job_runner else export_single_forecast_map(
-                            archive,root/'regional_cache',row,request,member,spec,domain,figures)
-                        item.update(status='complete',figure=result['figure'],error='')
+                        if job_runner and jobs_per_worker>1:
+                            item.update(status='pending',figure='',error='');pending.append((item,payload))
+                        else:
+                            result=job_runner('atlas_panel',payload) if job_runner else export_single_forecast_map(
+                                archive,root/'regional_cache',row,request,member,spec,domain,figures)
+                            item.update(status='complete',figure=result['figure'],error='')
                 except Exception as error:item.update(status='failed',figure='',error=f'{type(error).__name__}: {error}')
                 records.append(item)
-                temporary=root/'map_lead_progress.tmp.csv';pd.DataFrame(records).to_csv(temporary,index=False);temporary.replace(root/'map_lead_progress.csv')
-                progress(f"Event {item['event_number']} | {spec.key} {spec.level} hPa | {request['lead_days']} d: {item['status']} {item['error']}")
+                checkpoint()
+                if item['status']!='pending':progress(f"Event {item['event_number']} | {spec.key} {spec.level} hPa | {request['lead_days']} d: {item['status']} {item['error']}")
+    for start in range(0,len(pending),jobs_per_worker):
+        group=pending[start:start+jobs_per_worker]
+        try:
+            replies=job_runner('atlas_panels',dict(jobs=[payload for _,payload in group]))['results']
+            if len(replies)!=len(group):raise ValueError('Map worker returned an incomplete response.')
+        except Exception as error:replies=[dict(error=f'{type(error).__name__}: {error}') for _ in group]
+        for (item,_),reply in zip(group,replies):
+            item.update(status='failed' if reply.get('error') else 'complete',figure=reply.get('figure',''),error=reply.get('error',''))
+            checkpoint()
+            progress(f"Event {item['event_number']} | {item['field']} {item['level_hpa']} hPa | {item['lead_days']} d: {item['status']} {item['error']}")
     return pd.DataFrame(records)
 
 

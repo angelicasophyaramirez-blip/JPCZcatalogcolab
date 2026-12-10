@@ -34,6 +34,20 @@ def main():
             data=forecast_polygon_values(archive,payload['request'],spec=spec(payload['spec']),group_cache=payload['group_cache'],
                 member_start=payload['member_start'],member_stop=payload['member_stop'],
                 **({'include_union':True} if payload.get('include_union') else {}))
+        elif request['kind']=='atlas_panels':
+            results=[]
+            for job in payload['jobs']:
+                try:
+                    row=pd.Series(job['row'])
+                    for name in ('event_start','event_end','event_peak','target_valid_time'):
+                        if name in row:row[name]=pd.Timestamp(row[name])
+                    for name in ('init_time','valid_time'):job['request'][name]=pd.Timestamp(job['request'][name])
+                    results.append(export_single_forecast_map(archive,Path(job['cache_dir']),row,job['request'],job['member'],
+                        spec(job['spec']),job['domain'],Path(job['output_dir'])))
+                    print(f"Saved event {int(row.event_number)} | {job['spec']['key']} | {job['request']['lead_hours']/24:g} d",flush=True)
+                except Exception as error:results.append(dict(error=f'{type(error).__name__}: {error}'))
+                __import__('gc').collect()
+            data=dict(results=results)
         elif request['kind']=='atlas_panel':
             row=pd.Series(payload['row'])
             for name in ('event_start','event_end','event_peak','target_valid_time'):
