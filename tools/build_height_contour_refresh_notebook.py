@@ -55,7 +55,7 @@ WN2_FIGURE_ROOT=DRIVE_ROOT/'weathernext2_atlas'
 CATALOG_PATH=DRIVE_ROOT/'jpcz_catalog_ndjf_merged_12h.csv'
 REPORT_DIR=DRIVE_ROOT/'event_figure_reports/saved_map_comparison'
 VERIFICATION_RESULTS=DRIVE_ROOT/'weathernext2_ensemble_verification/lead_sets/days_1_3_5_7_8_9_10/catalog'
-COMPOSITE_MANIFEST=DRIVE_ROOT/'composites/composite_figure_manifest.csv'
+COMPOSITE_MANIFEST=DRIVE_ROOT/'composites/current_verification_cohort/composite_figure_manifest.csv'
 ''','height-contours-config'),cell('code',helpers,'height-contours-helpers'),
 cell('code',report_helpers,'height-contours-report-helpers'),cell('code','''
 # Redraw saved spatial data only. No archive opener is called by this function.
@@ -81,7 +81,9 @@ integrated=build_integrated_casebook(catalog,selected_figures,
     {'summary_pdf':assessment_dir/'collective_summary.pdf'},REPORT_DIR/'physical_and_statistics',
     composite_manifest=COMPOSITE_MANIFEST,include_combined_union=False,
     required_wn2_fields=(('divergence',925),('height',500)),context_placement='front',
-    required_physical_fields=(('divergence',925),),progress=lambda message:print(message,flush=True))
+    required_physical_fields=(('divergence',925),('height',500)),required_lead_days=(1,3,5,7,8,9,10),
+    vortex_screen_root=ERA5_FIGURE_ROOT/'vortex_screen',
+    station_match_file=DRIVE_ROOT/'jma_coastal_station_archive/event_station_matches.csv',progress=lambda message:print(message,flush=True))
 print('Updated WN2 casebook:',integrated['pdf'])
 print(integrated['events'],'events;',integrated['pages'],'pages. Manual-review PDF untouched.')
 from google.colab import files

@@ -252,7 +252,7 @@ for item in cells:
 
         No ERA5, WN2, IMERG or satellite data are downloaded by this notebook. Current-cohort composites are calculated from compatible saved regional grids only; missing grids are audited. The
         final cell starts downloading the completed PDFs and offers separate buttons.
-        The older map-only comparison remains optional and off.
+        A compact shared-summary/composite PDF is also regenerated for discussion. The older map-only comparison remains optional and off.
         ''').strip()+'\n'
         item['source']=source.splitlines(keepends=True)
     if item['id']=='report-config':
@@ -308,7 +308,8 @@ for number,name,description in (
     (36,'36_weathernext2_jpcz_forecast_atlas.ipynb','Enable RUN_BATCH; choose fields/member. Seven lead maps checkpoint independently.'),
     (37,'37_weathernext2_ensemble_verification.ipynb','LOAD_SAVED_RESULTS_ONLY=False resumes missing field/member/lead inputs. Finish reference/CRPSS stages and section 9. Union stays off.'),
     (39,'39_saved_event_figure_report.ipynb','Collect saved maps, exact-cohort composites and statistics into both PDFs. No weather retrieval.')):
-    _intro['source'].append(f'| {number} | [Open {number}]({_link_root}{name}) | {description} |\n')
+    _label=f'[Open {number}]({_link_root}{name})' if number!=39 else 'Return to this notebook'
+    _intro['source'].append(f'| {number} | {_label} | {description} |\n')
 _intro['source'].append('\nNotebook 40 is the separate station archive. Notebook 42 is a one-time repair for old height contours, not a routine rerun.\n')
 cells.extend([
     cell('markdown','''
@@ -369,6 +370,7 @@ cells.extend([
             vortex_screen_root=ERA5_FIGURE_ROOT/'vortex_screen',
             station_match_file=DRIVE_ROOT/'jma_coastal_station_archive/event_station_matches.csv')
         print('WN2 casebook:',integrated['pdf'])
+        print('Compact discussion overview:',integrated.get('discussion_pdf'))
         print('Casebook:',integrated['events'],'events;',integrated['pages'],'pages')
         print('Matching composite samples:',REPORT_DIR/'physical_and_statistics/expected_composite_samples.csv')
         print('Missing inputs and next notebook:',REPORT_DIR/'physical_and_statistics/missing_casebook_inputs.csv')
@@ -395,7 +397,7 @@ cells.extend([
     cell('markdown','''
     ## 8 - Download both finished casebooks
 
-    This final cell **automatically starts both PDF downloads** after the reports
+    This final cell **automatically starts the saved PDF downloads** after the reports
     are saved to Drive. Separate buttons download the same existing files again
     without rebuilding them. If the browser blocks multiple downloads, use each button.
     After a reconnect, this cell can also run by itself; it mounts Drive if needed
@@ -415,6 +417,14 @@ cells.extend([
             _casebook_root/'manual_review/notebook35_all_cases_manual_review.pdf'))),
         ('WN2 maps and statistics', Path((globals().get('integrated') or {}).get('pdf',
             _casebook_root/'physical_and_statistics/notebook37_physical_and_statistics_casebook.pdf')))]
+    import json
+    _casebook_state=globals().get('integrated')
+    _casebook_state_path=_casebook_root/'physical_and_statistics/casebook_build_summary.json'
+    if _casebook_state is None and _casebook_state_path.is_file():
+        _casebook_state=json.loads(_casebook_state_path.read_text())
+    _discussion_file=(_casebook_state or {}).get('discussion_pdf')
+    if _discussion_file:
+        _casebook_products.insert(0,('Shared summaries and composites',Path(_discussion_file)))
     _casebook_available = [(label,path) for label,path in _casebook_products if path.is_file()]
     if not _casebook_available:
         raise FileNotFoundError('No saved casebook PDFs. Run section 5 for manual review and section 7 for WN2.')

@@ -26,7 +26,7 @@ def cohort_signature(keys):
 
 def _casebook_atomic_json(path, data):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
-    temporary=path.with_suffix('.tmp.json');temporary.write_text(json.dumps(data,indent=2));temporary.replace(path)
+    temporary=path.with_suffix('.tmp.json');temporary.write_text(json.dumps(data,indent=2,default=str));temporary.replace(path)
 
 
 def _casebook_stamp(path):
@@ -237,7 +237,7 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
     observations=data.loc[data.get('kind',pd.Series('',index=data.index)).eq('notebook35_six_panel')].copy()
     observation_columns=[c for c in ('catalog_event_number','event_key','offset_hours','imerg_status','accumulation_status','satellite_status','cloud_rgb_satellite_status','era5_map_status','figure') if c in observations]
     observations[observation_columns].to_csv(out/'observation_data_coverage.csv',index=False)
-    audit=[];index=[];category_context=set()
+    audit=[];index=[];category_context=set();shared_composite_assets={}
     for event in events.to_dict('records'):
         key=event['canonical_key'];number=int(event['event_number']);group=event['event_group']
         roles=data.get('time_role',pd.Series('',index=data.index))
@@ -288,7 +288,8 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
                 expected=field_signature_lookup.get((row['field'],int(level),row['event_group']),'unverified_field_sample')
             status='saved' if sample==expected and file.is_file() else 'sample_unverified_or_missing'
             audit.append(dict(event_number=number,section='composite',figure=str(file),status=status))
-            if status=='saved':matching.append((file,row))
+            if status=='saved':
+                matching.append((file,row));shared_composite_assets[str(file)]=row
         context_pages=summary_index.loc[~summary_index.title.str.startswith('Collective assessment'),'page'].astype(int).tolist()
         # Field identity comes from saved metadata; never infer units/levels from a file name.
         def field_key(record, level_name):
@@ -315,7 +316,8 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
         forecast_records=forecasts.astype(object).where(forecasts.notna(),'').to_dict('records')
         signature=hashlib.sha256(json.dumps(dict(version=6,event=key,group=group,physical=physical_records,
             forecasts=forecast_records,forecast_files=[_casebook_stamp(p) for p in forecasts.get('figure',[])],
-            files=[_casebook_stamp(p) for p in physical.get('figure',[])],composites=[(_casebook_stamp(p),row) for p,row in matching],
+            files=[_casebook_stamp(p) for p in physical.get('figure',[])],
+            composites=len(matching) if context_placement=='front' else [(_casebook_stamp(p),row) for p,row in matching],
             context=_casebook_stamp(summary) if include_context else None,
             cdfs=[_casebook_stamp(p) for p in cdfs.pdf],cdf_fields=cdfs.to_dict('records'),
             context_pages=context_pages if include_context else [],context_placement=context_placement,field_order=field_keys,
@@ -432,7 +434,7 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
                           wn2_maps=len(forecasts),status='cached' if reuse else 'built'))
         pd.DataFrame(index).to_csv(out/'casebook_event_index.csv',index=False)
         progress(f'Event {number}: {count} saved-figure pages; {index[-1]["status"]}')
-    writer=PdfWriter();page_index=[];shared_page_index=[]
+    writer=PdfWriter();page_index=[];shared_page_index=[];composite_page_index=[];discussion_writer=None
     if context_placement=='front':
         counts=signatures.set_index('event_group').cases.to_dict()
         writer.add_page(_casebook_text('Shared verification summaries',[
@@ -462,12 +464,14 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
                     field_outline=writer.add_outline_item(f'{field} {level} hPa | aggregate summaries',position,parent=root_outline)
                 writer.add_outline_item(str(row['title']),position,parent=field_outline)
                 shared_page_index.append(dict(page=position+1,title=row['title'],source_page=int(row['page'])))
-        shared_composites={}
-        for record in audit:
-            if record['section']=='composite' and record['status']=='saved':
-                shared_composites[record['figure']]=record
-        for file in shared_composites:
-            _append_saved_asset(writer,file,'Sample-matched ERA5 composite')
+        def composite_order(item):
+            file,row=item;field=row.get('field','');level=pd.to_numeric(row.get('level_hpa',row.get('pressure_hpa')),errors='coerce')
+            return (0 if field=='divergence' else 1 if field=='height' else 2,field,str(level),
+                    {'All':0,'Vortex':1,'Non-vortex':2,'Unknown':3}.get(row['event_group'],4),file)
+        for file,row in sorted(shared_composite_assets.items(),key=composite_order):
+            position=len(writer.pages);title=f"{row.get('field','Physical')} {row.get('level_hpa',row.get('pressure_hpa',''))} hPa | {row['event_group']} composite"
+            _append_saved_asset(writer,file,title)
+            composite_page_index.append(dict(page=position+1,title=title,figure=file))
         data_notes=['Saved phase figures can contain unavailable products. A saved PDF is not proof of complete precipitation or satellite data.',
             'Read observation_data_coverage.csv for source-product status at each phase. IMERG and satellite gaps remain labelled on the original pages.',
             'Composites use exact compatible cached physical grids and equal-event means. Sample membership, definitions and source status are recorded in their manifest and NetCDF files.',
@@ -476,6 +480,20 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
             'Binary reliability, Brier and ROC remain exploratory while the physical threshold is unresolved. Continuous CRPS/CRPSS and ranks do not use that binary cutoff.']
         writer.add_page(_casebook_text('Observation and composite coverage',data_notes))
         writer.add_outline_item('Observation and composite coverage',len(writer.pages)-1)
+        discussion_writer=PdfWriter()
+        discussion_writer.add_page(_casebook_text('Discussion summaries and composites',[
+            f"{len(cohort_events)} cases represented across the saved fields: {counts.get('Vortex',0)} Vortex, {counts.get('Non-vortex',0)} Non-vortex and {counts.get('Unknown',0)} Unknown. Each field retains its own matched sample; read its N.",
+            'This is the shared overview excerpt. The complete casebook contains individual observations, ERA5 phases, selected-member WN2 maps and case CRPS/CDF pages.',
+            f"Contents: {len(shared_page_index)} aggregate verification pages, {len(composite_page_index)} sample-verified physical composite exports, and data coverage notes. Use the PDF bookmarks to navigate.",
+            ('Combined union is enabled where saved.' if include_combined_union else 'Combined union is off. JPCZ polygon and Coastal wedge remain separate.'),
+            f"Required missing-input rows: {int(readiness['table'].status.ne('saved').sum())}. Observation-product gaps are separately retained in observation_data_coverage.csv and the original panels.",
+            'CRPS is nonnegative; 0 is perfect. CRPSS compares forecast error with the saved matched reference: positive is better, 0 equal, negative worse. Binary threshold diagnostics remain exploratory.',
+            'Physical composites preserve their producer definitions. Notebook 35 divergence uses MetPy finite differences; verification has its separately documented spherical diagnostic. Vortex association does not establish PV-source attribution.']))
+        discussion_writer.add_outline_item('Discussion overview',0)
+        for page in writer.pages[1:]:discussion_writer.add_page(page)
+        for item in shared_page_index+composite_page_index:
+            discussion_writer.add_outline_item(item['title'],int(item['page'])-1)
+        discussion_writer.add_outline_item('Observation and composite coverage',len(discussion_writer.pages)-1)
         review_start=len(writer.pages)
         writer.add_page(_casebook_text('Individual event review',[
             f'{len(index)} cases, grouped as Vortex, Non-vortex and Unknown where available; chronological within each category.',
@@ -493,16 +511,28 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
     total_pages=len(writer.pages)
     with temporary.open('wb') as stream:writer.write(stream)
     temporary.replace(path);writer.close()
+    discussion_path=None
+    if discussion_writer is not None:
+        discussion_path=out/'notebook39_shared_summaries_and_composites.pdf'
+        temporary=discussion_path.with_suffix('.tmp.pdf')
+        with temporary.open('wb') as stream:discussion_writer.write(stream)
+        temporary.replace(discussion_path);discussion_writer.close()
+    pd.DataFrame(composite_page_index,columns=['page','title','figure']).to_csv(out/'shared_composite_page_index.csv',index=False)
     pd.DataFrame(page_index).to_csv(out/'casebook_page_index.csv',index=False)
     pd.DataFrame(shared_page_index,columns=['page','title','source_page']).to_csv(out/'shared_summary_page_index.csv',index=False)
     audited=pd.DataFrame(audit).reindex(columns=['event_number','section','figure','status','field','level_hpa','member','lead_hours','valid_time'])
     audited.loc[audited.section.eq('composite')].to_csv(out/'composite_audit.csv',index=False)
     audited.loc[audited.section.eq('physical')].to_csv(out/'physical_figure_audit.csv',index=False)
     audited.loc[audited.section.eq('wn2')].to_csv(out/'wn2_figure_audit.csv',index=False)
-    return dict(pdf=path,events=len(index),verification_cohort_events=len(cohort_events),
-                pages=total_pages,front_matter_pages=front_matter_pages,shared_summary_pages=len(shared_page_index),weather_retrieved=False,
+    result=dict(pdf=path,events=len(index),verification_cohort_events=len(cohort_events),
+                pages=total_pages,front_matter_pages=front_matter_pages,shared_summary_pages=len(shared_page_index),
+                discussion_pdf=discussion_path,weather_retrieved=False,
                 statistics_recomputed=False,context_placement=context_placement,
                 include_combined_union=include_combined_union)
+    _casebook_atomic_json(out/'casebook_build_summary.json',{**result,
+        'required_missing_inputs':int(readiness['table'].status.ne('saved').sum()),
+        'required_fields':list(required_wn2_fields),'required_lead_days':list(required_lead_days)})
+    return result
 
 
 def _vortex_screen_context(event,root):

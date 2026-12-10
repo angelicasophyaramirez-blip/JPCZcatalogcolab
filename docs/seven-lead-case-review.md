@@ -225,3 +225,14 @@ matches that field's own exact CDF cohort; it does not borrow the union of all
 field samples. A sealed composite is reused without reading its grids again when
 its cohort and every source-file stamp are unchanged. Changed or unavailable
 inputs invalidate that reuse and remain explicit audit entries.
+
+Notebook 39 also regenerates a compact shared-summary/composite PDF automatically,
+with an explicit excerpt cover, grouped composite bookmarks and coverage notes.
+The full-catalog manual book and complete WN2 casebook remain the two main
+products. The final cell downloads the compact overview first and provides
+separate buttons. casebook_build_summary.json records the current output paths,
+required field/lead checks and missing-input count; reconnect downloads use that
+record so a stale optional overview is not offered after a different build mode.
+Refreshing shared composites at the front no longer rebuilds unchanged individual
+case PDFs. Notebook 42 uses the same managed composite manifest and full coverage
+checks when it refreshes a repaired report.

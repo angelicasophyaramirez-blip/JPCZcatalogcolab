@@ -177,6 +177,13 @@ def test_observations_lead_then_each_field_maps_statistics_and_case_cdfs(tmp_pat
     for token in ('COLLECTIVE OVERVIEW divergence','GROUP STATISTICS divergence','COLLECTIVE OVERVIEW height','GROUP STATISTICS height'):
         assert sum(token in page for page in front_pages)==1
     assert front['shared_summary_pages']==4 and front['front_matter_pages']==7
+    discussion=PdfReader(front['discussion_pdf'])
+    assert len(discussion.pages)==front['front_matter_pages']-1
+    assert discussion.pages[0].extract_text().startswith('Discussion summaries and composites')
+    assert 'Individual event review' not in '\n'.join(p.extract_text() for p in discussion.pages)
+    import json
+    build_summary=json.loads((tmp_path/'report/casebook_build_summary.json').read_text())
+    assert build_summary['discussion_pdf']==str(front['discussion_pdf'])
     def bookmark_pages(items):
         for item in items:
             if isinstance(item,list):yield from bookmark_pages(item)
@@ -256,6 +263,10 @@ def test_casebook_keeps_peak_timing_and_group_context_distinct_and_refreshes(tmp
     text='\n'.join(p.extract_text() for p in PdfReader(result['pdf']).pages)
     assert 'Physical cloud precipitation' in text and 'Synthetic matching composite' in text
     assert 'NOT recalculated' in text and 'onset-aligned' in text
+    pdf(composite,'Updated matching composite at the front')
+    refreshed=build_integrated_casebook(catalog,assets,{'summary_pdf':assessment/'collective_summary.pdf'},out,composite_manifest=manifest,progress=lambda _:None)
+    assert pd.read_csv(out/'casebook_event_index.csv').status.eq('cached').all()
+    assert 'Updated matching composite at the front' in '\n'.join(p.extract_text() for p in PdfReader(refreshed['pdf']).pages)
     assert 'height at 500 hPa' in text
     first_pages=result['pages']
     build_integrated_casebook(catalog,assets,{'summary_pdf':assessment/'collective_summary.pdf'},out,
