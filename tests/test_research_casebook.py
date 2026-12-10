@@ -115,7 +115,7 @@ def test_short_default_retains_cases_and_replaces_repeated_cached_context(tmp_pa
         context_placement='per_event',**kwargs)
     with warnings.catch_warnings():
         warnings.simplefilter('error',FutureWarning)
-        compact=build_integrated_casebook(catalog,assets,{'summary_pdf':summary},destination,**kwargs)
+        compact=build_integrated_casebook(catalog,assets,{'summary_pdf':summary},destination,context_placement='once_per_category',**kwargs)
     text='\n'.join(page.extract_text() for page in PdfReader(compact['pdf']).pages)
     assert compact['events']==3 and compact['context_placement']=='once_per_category'
     assert compact['pages']==repeated['pages']-2
@@ -124,7 +124,7 @@ def test_short_default_retains_cases_and_replaces_repeated_cached_context(tmp_pa
         assert f'PHYSICAL EVENT {number}' in text and f'CDF EVENT {number}' in text
     index=pd.read_csv(destination/'casebook_event_index.csv').set_index('event_number')
     assert index.loc[2,'status']=='built'  # Old repeated page was removed, not reused.
-    build_integrated_casebook(catalog,assets,{'summary_pdf':summary},destination,**kwargs)
+    build_integrated_casebook(catalog,assets,{'summary_pdf':summary},destination,context_placement='once_per_category',**kwargs)
     assert pd.read_csv(destination/'casebook_event_index.csv').status.eq('cached').all()
 
 
@@ -135,9 +135,12 @@ def test_observations_lead_then_each_field_maps_statistics_and_case_cdfs(tmp_pat
     assessment=tmp_path/'assessment';assessment.mkdir()
     writer=PdfWriter();summary_rows=[];cdfs=[];assets=[]
     for page,(field,level) in enumerate((('divergence',925),('height',500)),1):
+        overview=assessment/f'{field}_overview.pdf';pdf(overview,f'COLLECTIVE OVERVIEW {field}')
+        summary_rows.append(dict(page=len(writer.pages)+1,title=f'Collective assessment | {field} {level} hPa'))
+        writer.append(PdfReader(overview))
         stats=assessment/f'{field}_stats.pdf';pdf(stats,f'GROUP STATISTICS {field}')
+        summary_rows.append(dict(page=len(writer.pages)+1,title=f'{field} {level} hPa | Coastal wedge | 5 days'))
         writer.append(PdfReader(stats))
-        summary_rows.append(dict(page=page,title=f'{field} {level} hPa | Coastal wedge | 5 days'))
         cdf=assessment/f'{field}_cdf.pdf';pdf(cdf,f'CASE CDF {field}')
         cdfs.append(dict(review_key=key,event_group='Vortex',field=field,pressure_hpa=level,
                          polygon='Coastal wedge',pdf=str(cdf),valid_time_utc='2023-01-23T18:00Z'))
@@ -153,7 +156,7 @@ def test_observations_lead_then_each_field_maps_statistics_and_case_cdfs(tmp_pat
         assets.append(dict(event_key=key,source='ERA5',field=field,level_hpa=500 if field=='height' else 925,
             kind=kind,offset_hours=0,valid_time=event['event_peak'],figure=str(reference)))
     result=build_integrated_casebook(pd.DataFrame([event]),pd.DataFrame(assets),{'summary_pdf':summary},
-        tmp_path/'report',include_combined_union=False,progress=lambda _:None)
+        tmp_path/'report',context_placement='once_per_category',include_combined_union=False,progress=lambda _:None)
     pages=[p.extract_text() for p in PdfReader(result['pdf']).pages]
     tokens=['OBSERVATION IMERG SATELLITE ERA5','ERA5 HEIGHT REFERENCE','WN2 MAP divergence',
             'GROUP STATISTICS divergence','CASE CDF divergence','WN2 MAP height',
@@ -161,6 +164,26 @@ def test_observations_lead_then_each_field_maps_statistics_and_case_cdfs(tmp_pat
     positions=[next(i for i,page in enumerate(pages) if token in page) for token in tokens]
     assert positions==sorted(positions) and len(set(positions))==len(positions)
     assert result['weather_retrieved'] is False and result['statistics_recomputed'] is False
+    # New default: each collective overview and group plot occurs exactly once,
+    # before any physical event, while case maps/CDFs stay together afterward.
+    front=build_integrated_casebook(pd.DataFrame([event]),pd.DataFrame(assets),{'summary_pdf':summary},
+        tmp_path/'report',include_combined_union=False,progress=lambda _:None)
+    reader=PdfReader(front['pdf']);front_pages=[p.extract_text() for p in reader.pages]
+    order=['Shared verification summaries','COLLECTIVE OVERVIEW divergence','GROUP STATISTICS divergence',
+        'COLLECTIVE OVERVIEW height','GROUP STATISTICS height','Individual event review',
+        'OBSERVATION IMERG SATELLITE ERA5','WN2 MAP divergence','CASE CDF divergence','WN2 MAP height','CASE CDF height']
+    positions=[next(i for i,page in enumerate(front_pages) if page.startswith(token)) for token in order]
+    assert positions==sorted(positions)
+    for token in ('COLLECTIVE OVERVIEW divergence','GROUP STATISTICS divergence','COLLECTIVE OVERVIEW height','GROUP STATISTICS height'):
+        assert sum(token in page for page in front_pages)==1
+    assert front['shared_summary_pages']==4 and front['front_matter_pages']==6
+    index=pd.read_csv(tmp_path/'report/casebook_page_index.csv')
+    assert index.first_page.iloc[0]==7 and front['pages']==len(reader.pages)
+    case_text='\n'.join(p.extract_text() for p in PdfReader(index.pdf.iloc[0]).pages)
+    assert 'GROUP STATISTICS' not in case_text and 'CASE CDF height' in case_text
+    again=build_integrated_casebook(pd.DataFrame([event]),pd.DataFrame(assets),{'summary_pdf':summary},
+        tmp_path/'report',include_combined_union=False,progress=lambda _:None)
+    assert pd.read_csv(tmp_path/'report/casebook_event_index.csv').status.eq('cached').all()
 
 
 def test_union_switch_filters_context_cdfs_composites_and_invalidates_cache(tmp_path):

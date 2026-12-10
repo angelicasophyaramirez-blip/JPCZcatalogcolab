@@ -1,5 +1,19 @@
 # Seven-lead verification and saved physical case review
 
+## Read shared results before individual cases
+
+Notebook 39 now defaults to `CONTEXT_PLACEMENT='front'`. The WN2 PDF opens with
+one shared-summary section grouped by field (925-hPa divergence, then 500-hPa
+height, then other fields). Each field includes its collective assessment and
+all saved regional rank/CRPSS summaries once. The individual event review follows,
+grouped by event category with observations/ERA5 first and each field's WN2 maps
+and case CRPS/CDFs together. Shared summaries are not buried within selected cases.
+
+PDF bookmarks separate the shared summaries from individual cases; the updated
+`shared_summary_page_index.csv` and `casebook_page_index.csv` record the actual
+combined-PDF page numbers. The rebuild uses saved figures only and preserves the
+height-contour repair. Notebook 42's optional PDF refresh uses the same layout.
+
 ## Repair missing height contours without repeating retrieval
 
 Notebook **42_redraw_saved_height_contours.ipynb** repairs every indexed ERA5

@@ -230,7 +230,7 @@ for item in cells:
         2. **WN2 casebook:** the saved Notebook 37 verification cohort, with peak
            observational/reanalysis context first, then each field's saved Notebook
            36 maps, verified composites, shared ranks/CRPSS and individual CDFs together.
-           Shared statistics appear once per category. Union remains off.
+           Shared statistics appear once at the front, grouped by field. Union remains off.
 
         Notebook 36's selected member, field, level, lead, initialization and target
         remain explicit. Those maps are not 64-member ensemble means. All saved
@@ -259,7 +259,7 @@ for item in cells:
         source += "VERIFICATION_RESULTS = DRIVE_ROOT/'weathernext2_ensemble_verification/lead_sets/days_1_3_5_7_8_9_10/catalog'\n"
         source += "COMPOSITE_MANIFEST = DRIVE_ROOT/'composites/composite_figure_manifest.csv'\n"
         source += "INCLUDE_COMBINED_UNION = False  # Exclude saved union statistics/CDFs; never retrieve or calculate union data here.\n"
-        source += "CONTEXT_PLACEMENT = 'once_per_category'  # Shorter report; 'per_event' repeats shared statistics for every case.\n"
+        source += "CONTEXT_PLACEMENT = 'front'  # Aggregate assessments/ranks/CRPSS first; individual case maps and CDFs afterward.\n"
         source += "DOWNLOAD_INTEGRATED_REPORT = True  # Automatically download the finished PDF in the final cell.\n"
         source += "BUILD_MANUAL_REVIEW = True\nBUILD_WN2_CASEBOOK = True\n"
         source += "MANUAL_START_UTC = None  # Full catalog, independently of the WN2 study window.\nMANUAL_END_UTC = None\n"
@@ -299,11 +299,12 @@ cells.extend([
     This is the default integrated report. It uses **the exact events in Notebook
     37's saved CDF index**, not every event in the full catalog. Each event has:
     a) intact peak physical figures (including precipitation/satellite panels),
-    b) one field at a time: saved Notebook 36 maps, matching composites, that
-    field's regional group statistics and that event's CRPS/CDF pages. Divergence
+    b) one field at a time: saved Notebook 36 maps, matching composites, and that
+    event's CRPS/CDF pages. Aggregate assessments, rank histograms and CRPSS
+    appear once at the front, grouped by field. Divergence
     at 925 hPa precedes height at 500 hPa; other saved fields follow. Statistics
-    immediately follow their field's map set, on full-size readable pages.
-    Observation/ERA5 pages remain at the front, with the intact Notebook 35
+    remain on full-size readable pages in the opening summary section.
+    Observation/ERA5 pages remain first within each case, with the intact Notebook 35
     overview before additional ERA5 field maps. **Combined union is off by default**;
     JPCZ polygon and Coastal wedge remain included. The switch only controls
     saved report pages: this notebook never retrieves spatial data or calculates
@@ -312,11 +313,11 @@ cells.extend([
 
     Group histograms/CRPSS summarize the common sample; they are not recalculated
     from one event. Peak maps and onset-aligned statistical targets retain their
-    distinct timestamps. **Shared statistical pages appear once per category by
-    default** (`CONTEXT_PLACEMENT='once_per_category'`). Every event still keeps
-    its physical figures, matching composites and individual CDFs. Set
-    `CONTEXT_PLACEMENT='per_event'` only to repeat the statistical pages for each
-    case. Rerunning reassembles saved figures without repeating any weather work.
+    distinct timestamps. **Shared statistical pages appear once at the front**
+    (`CONTEXT_PLACEMENT='front'`), grouped by field. Every event still keeps
+    its physical figures, matching composites and individual CDFs. The older
+    `once_per_category` and `per_event` placements remain optional.
+    Rerunning reassembles saved figures without weather work.
 
     Run Notebook 37 section 9 first. Old three-lead results can be used by changing
     `VERIFICATION_RESULTS` to the original `.../catalog` folder; they do not become

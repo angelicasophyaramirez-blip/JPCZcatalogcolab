@@ -80,7 +80,7 @@ if 'catalog' not in globals() or 'selected_figures' not in globals():
 integrated=build_integrated_casebook(catalog,selected_figures,
     {'summary_pdf':assessment_dir/'collective_summary.pdf'},REPORT_DIR/'physical_and_statistics',
     composite_manifest=COMPOSITE_MANIFEST,include_combined_union=False,
-    required_wn2_fields=(('divergence',925),('height',500)),context_placement='once_per_category',
+    required_wn2_fields=(('divergence',925),('height',500)),context_placement='front',
     required_physical_fields=(('divergence',925),),progress=lambda message:print(message,flush=True))
 print('Updated WN2 casebook:',integrated['pdf'])
 print(integrated['events'],'events;',integrated['pages'],'pages. Manual-review PDF untouched.')

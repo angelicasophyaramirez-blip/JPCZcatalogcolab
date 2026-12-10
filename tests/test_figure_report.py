@@ -159,7 +159,7 @@ def test_notebook_is_standalone_and_has_no_weather_retrieval():
     assert 'def build_figure_report' in source
     assert 'INCLUDE_COMBINED_UNION = False' in source
     assert 'include_combined_union=INCLUDE_COMBINED_UNION' in source
-    assert "CONTEXT_PLACEMENT = 'once_per_category'" in source
+    assert "CONTEXT_PLACEMENT = 'front'" in source
     assert 'DOWNLOAD_INTEGRATED_REPORT = True' in source
     download_source=''.join(notebook['cells'][-1]['source'])
     assert notebook['cells'][-1]['id']=='integrated-download'

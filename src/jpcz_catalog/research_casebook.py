@@ -162,19 +162,19 @@ def build_manual_review_casebook(catalog, assets, destination, *, progress=print
 
 
 def build_integrated_casebook(catalog, assets, assessment, destination, *,
-                              composite_manifest=None, context_placement='once_per_category',
+                              composite_manifest=None, context_placement='front',
                               required_physical_fields=(('divergence',925),('height',500)),
                               selected_event_keys=None, include_combined_union=True,
                               wn2_fields=None, required_wn2_fields=(), progress=print):
-    """Observation/ERA5 context first, then maps and saved statistics per field.
+    """Shared summaries first, then observation/maps and case CDFs per event.
 
     Matching composites require event_group and either sample_keys (a JSON list)
     or sample_signature. Existing composite files with unknown samples stay in
     the audit instead of silently representing a different population.
     """
     from pypdf import PdfReader, PdfWriter
-    if context_placement not in ('per_event','once_per_category'):
-        raise ValueError('Context placement must be per_event or once_per_category.')
+    if context_placement not in ('front','per_event','once_per_category'):
+        raise ValueError('Context placement must be front, per_event or once_per_category.')
     out=Path(destination);out.mkdir(parents=True,exist_ok=True)
     summary=Path(assessment['summary_pdf']);summary_index=pd.read_csv(summary.parent/'summary_page_index.csv')
     if not include_combined_union:
@@ -274,19 +274,19 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
         field_keys.update(composite_keys)
         field_keys.discard(None)
         field_keys=sorted(field_keys,key=lambda value:((0 if value==('divergence',925) else 1 if value==('height',500) else 2),value))
-        include_context=context_placement=='per_event' or group not in category_context
+        include_context=context_placement=='per_event' or (context_placement=='once_per_category' and group not in category_context)
         token=hashlib.sha256(key.encode()).hexdigest()[:12]
         stem=out/'events'/f'event_{number:04d}_{token}';stem.parent.mkdir(exist_ok=True)
         pdf=stem.with_suffix('.pdf');state=stem.with_suffix('.json')
         # Preserve scalar types without pandas' deprecated object-array downcast.
         physical_records=physical.astype(object).where(physical.notna(),'').to_dict('records')
         forecast_records=forecasts.astype(object).where(forecasts.notna(),'').to_dict('records')
-        signature=hashlib.sha256(json.dumps(dict(version=4,event=key,group=group,physical=physical_records,
+        signature=hashlib.sha256(json.dumps(dict(version=5,event=key,group=group,physical=physical_records,
             forecasts=forecast_records,forecast_files=[_casebook_stamp(p) for p in forecasts.get('figure',[])],
             files=[_casebook_stamp(p) for p in physical.get('figure',[])],composites=[(_casebook_stamp(p),row) for p,row in matching],
             context=_casebook_stamp(summary) if include_context else None,
             cdfs=[_casebook_stamp(p) for p in cdfs.pdf],cdf_fields=cdfs.to_dict('records'),
-            context_pages=context_pages if include_context else [],field_order=field_keys,
+            context_pages=context_pages if include_context else [],context_placement=context_placement,field_order=field_keys,
             include_combined_union=include_combined_union,required=list(required_physical_fields),
             required_wn2=list(required_wn2_fields)),sort_keys=True,default=str).encode()).hexdigest()
         reuse=False
@@ -311,7 +311,8 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
                 f"Catalog peak: {event['event_peak']} UTC. Physical pages retain their actual source timestamps.",
                 'Statistical verification target: '+(' | '.join(times) if times else 'see the saved CDF source labels'),
                 'Sources: Notebook 35 = IMERG/MODIS observations + ERA5 reanalysis; Notebook 36 = WN2 forecast maps.',
-                'Order: observation/ERA5 context first; then each WN2 field with its matching composites, shared statistics and case CRPS/CDFs.',
+                ('Shared rank/CRPSS and collective assessments are at the front of the combined report. This section contains individual-event information.' if context_placement=='front'
+                 else 'Order: observation/ERA5 context first; then each WN2 field with its matching composites, shared statistics and case CRPS/CDFs.'),
                 'Group statistics repeat the common sample; they are NOT recalculated from this individual case.',
                 'Notebook 37 uses an onset-aligned verification target. Peak maps and verification targets are not assumed simultaneous.',
                 'Missing physical exports: '+(', '.join(missing) or 'none requested')+' | Missing WN2 fields: '+(', '.join(missing_wn2) or 'none requested'),
@@ -388,20 +389,56 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
                           wn2_maps=len(forecasts),status='cached' if reuse else 'built'))
         pd.DataFrame(index).to_csv(out/'casebook_event_index.csv',index=False)
         progress(f'Event {number}: {count} saved-figure pages; {index[-1]["status"]}')
-    writer=PdfWriter();page_index=[]
+    writer=PdfWriter();page_index=[];shared_page_index=[]
+    if context_placement=='front':
+        counts=signatures.set_index('event_group').cases.to_dict()
+        writer.add_page(_casebook_text('Shared verification summaries',[
+            f"Verification cohort: {len(cohort_events)} events | Vortex: {counts.get('Vortex',0)} | Non-vortex: {counts.get('Non-vortex',0)} | Unknown: {counts.get('Unknown',0)}.",
+            'Start here: each field has its collective assessment, regional rank histograms and CRPSS summaries together. These aggregate pages appear once.',
+            'All, Vortex and Non-vortex refer to event categories. JPCZ polygon and Coastal wedge refer to spatial regions.',
+            ('Combined union is included where saved.' if include_combined_union else 'Combined union is off for this report.'),
+            'CRPS is a nonnegative error score; 0 is perfect. CRPSS compares mean forecast CRPS with the saved reference for the same cases: positive is better, 0 equal, negative worse.',
+            'Ranks and CRPSS are the primary summaries. Binary Brier/ROC diagnostics remain exploratory. Read the saved thresholds, counts, reference and preliminary-data notes.',
+            f"Individual event review follows these summaries ({len(index)} cases shown). Use PDF bookmarks or casebook_page_index.csv to jump to a case.",
+            'Individual cases retain observation/ERA5 context first, then each WN2 field with its matching maps, verified composites and case CRPS/CDF graphs. No weather or statistics were recalculated.']))
+        root_outline=writer.add_outline_item('Shared verification summaries',0)
+        def summary_field(title):
+            match=re.search(r'(?:^|\|\s*)([a-z_]+) (\d+) hPa(?:\s*\||$)',str(title))
+            return (match[1],int(match[2])) if match else ('other',0)
+        summary_groups={}
+        for row in summary_index.to_dict('records'):
+            summary_groups.setdefault(summary_field(row['title']),[]).append(row)
+        source=PdfReader(summary)
+        for field,level in sorted(summary_groups,key=lambda value:(0 if value==('divergence',925) else 1 if value==('height',500) else 2,value)):
+            field_outline=writer.add_outline_item(f'{field} {level} hPa | aggregate summaries',len(writer.pages),parent=root_outline)
+            for row in sorted(summary_groups[(field,level)],key=lambda row:(not str(row['title']).startswith('Collective assessment'),int(row['page']))):
+                position=len(writer.pages)
+                writer.add_page(source.pages[int(row['page'])-1])
+                writer.add_outline_item(str(row['title']),position,parent=field_outline)
+                shared_page_index.append(dict(page=position+1,title=row['title'],source_page=int(row['page'])))
+        writer.add_outline_item('Individual event review',len(writer.pages))
+        writer.add_page(_casebook_text('Individual event review',[
+            f'{len(index)} cases, grouped as Vortex, Non-vortex and Unknown where available; chronological within each category.',
+            'The aggregate rank histograms and CRPSS comparisons are in the opening section. They summarize many events and are not repeated within individual cases.',
+            'Each case begins with saved observation/ERA5 context, followed by the WN2 fields and the matching individual CRPS/CDF graphs.',
+            'A single event contributes one ERA5 rank per lead and region. Case CDFs describe that event; rank histograms describe the verification sample.',
+            'Peak maps, satellite mosaics and onset-aligned verification targets keep their distinct timestamps. Missing inputs remain explicitly labelled.']))
+    front_matter_pages=len(writer.pages)
     for row in index:
         first=len(writer.pages)+1
         writer.append(PdfReader(row['pdf']),outline_item=f'Event {row["event_number"]} | {row["event_group"]}')
         page_index.append({**row,'first_page':first})
     path=out/'notebook37_physical_and_statistics_casebook.pdf';temporary=path.with_suffix('.tmp.pdf')
+    total_pages=len(writer.pages)
     with temporary.open('wb') as stream:writer.write(stream)
     temporary.replace(path);writer.close()
     pd.DataFrame(page_index).to_csv(out/'casebook_page_index.csv',index=False)
+    pd.DataFrame(shared_page_index,columns=['page','title','source_page']).to_csv(out/'shared_summary_page_index.csv',index=False)
     audited=pd.DataFrame(audit).reindex(columns=['event_number','section','figure','status','field','level_hpa','member','lead_hours','valid_time'])
     audited.loc[audited.section.eq('composite')].to_csv(out/'composite_audit.csv',index=False)
     audited.loc[audited.section.eq('physical')].to_csv(out/'physical_figure_audit.csv',index=False)
     audited.loc[audited.section.eq('wn2')].to_csv(out/'wn2_figure_audit.csv',index=False)
     return dict(pdf=path,events=len(index),verification_cohort_events=len(cohort_events),
-                pages=sum(row['pages'] for row in index),weather_retrieved=False,
+                pages=total_pages,front_matter_pages=front_matter_pages,shared_summary_pages=len(shared_page_index),weather_retrieved=False,
                 statistics_recomputed=False,context_placement=context_placement,
                 include_combined_union=include_combined_union)
