@@ -25,7 +25,7 @@ def validate_saved_case_scores(scores):
     expected = {(region, lead) for region in verification_regions(scores) for lead in LEAD_HOURS}
     for _, frame in scores.groupby('review_key', sort=False):
         if set(zip(frame.polygon, frame.lead_hours)) != expected:
-            raise ValueError('Each event must have both polygons and all three leads in the common sample.')
+            raise ValueError('Each event must have both polygons (and union if configured) and every configured lead in the common sample.')
         if frame.event_number.nunique() != 1 or pd.to_datetime(frame.valid_time_utc, utc=True).nunique() != 1:
             raise ValueError('An event identity has inconsistent labels or valid times.')
     if not scores.lead_days.eq(scores.lead_hours / 24).all(): raise ValueError('Inconsistent lead units.')

@@ -16,7 +16,7 @@ def main():
             resource.setrlimit(resource.RLIMIT_AS,(limit,hard))
         import pandas as pd
         from google.oauth2.credentials import Credentials
-        from jpcz_catalog.weathernext_atlas import GoogleCloudArchive,FieldSpec,event_panels,export_event,export_single_forecast_map
+        from jpcz_catalog.weathernext_atlas import GoogleCloudArchive,FieldSpec,event_panels,export_event
         from jpcz_catalog.ensemble_verification import open_verification_era5,era5_polygon_values,forecast_polygon_values
         archive=GoogleCloudArchive(Credentials(request.pop('token')),request['project'],
             root=request['root'],overrides=request['overrides'],lazy_indexing=True,
@@ -34,7 +34,20 @@ def main():
             data=forecast_polygon_values(archive,payload['request'],spec=spec(payload['spec']),group_cache=payload['group_cache'],
                 member_start=payload['member_start'],member_stop=payload['member_stop'],
                 **({'include_union':True} if payload.get('include_union') else {}))
+        elif request['kind'] in ('atlas_mean_part','atlas_mean_export'):
+            from jpcz_catalog.weathernext_atlas import ensemble_mean_part,export_ensemble_mean_map
+            row=pd.Series(payload['row'])
+            for name in ('event_start','event_end','event_peak','target_valid_time'):
+                if name in row:row[name]=pd.Timestamp(row[name])
+            for name in ('init_time','valid_time'):payload['request'][name]=pd.Timestamp(payload['request'][name])
+            if request['kind']=='atlas_mean_part':
+                data=ensemble_mean_part(archive,row,payload['request'],spec(payload['spec']),payload['domain'],
+                                       payload['output_dir'],payload['member_start'],payload['member_stop'])
+            else:
+                data=export_ensemble_mean_map(row,payload['request'],spec(payload['spec']),payload['domain'],
+                                             payload['output_dir'],overrides=archive.overrides,archive_root=archive.root)
         elif request['kind']=='atlas_panels':
+            from jpcz_catalog.weathernext_atlas import export_single_forecast_map
             results=[]
             for job in payload['jobs']:
                 try:
@@ -49,6 +62,7 @@ def main():
                 __import__('gc').collect()
             data=dict(results=results)
         elif request['kind']=='atlas_panel':
+            from jpcz_catalog.weathernext_atlas import export_single_forecast_map
             row=pd.Series(payload['row'])
             for name in ('event_start','event_end','event_peak','target_valid_time'):
                 if name in row:row[name]=pd.Timestamp(row[name])

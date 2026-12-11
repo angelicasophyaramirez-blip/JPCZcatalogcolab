@@ -386,7 +386,7 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
                 writer.add_page(_casebook_text('WN2 field maps not exported yet',[
                     'Missing requested map fields: '+', '.join(missing_wn2),
                     'Export these fields for this event in Notebook 36, then rerun Notebook 39.',
-                    'Notebook 36 maps represent the explicitly selected member, not a 64-member ensemble mean.',
+                    'Notebook 36 maps retain their selected-member or explicit ensemble-mean labels.',
                     'A saved map is separate from a verification statistic: Notebook 37 must evaluate that field to add its ranks/CRPS/CRPSS.',
                     'No replacement forecast was downloaded or calculated by this collector.']))
             # Preserve verified general composites, but do not attach them to an invented field/level.
@@ -483,7 +483,7 @@ def build_integrated_casebook(catalog, assets, assessment, destination, *,
         discussion_writer=PdfWriter()
         discussion_writer.add_page(_casebook_text('Discussion summaries and composites',[
             f"{len(cohort_events)} cases represented across the saved fields: {counts.get('Vortex',0)} Vortex, {counts.get('Non-vortex',0)} Non-vortex and {counts.get('Unknown',0)} Unknown. Each field retains its own matched sample; read its N.",
-            'This is the shared overview excerpt. The complete casebook contains individual observations, ERA5 phases, selected-member WN2 maps and case CRPS/CDF pages.',
+            'This is the shared overview excerpt. The complete casebook contains individual observations, ERA5 phases, labelled WN2 member/ensemble-mean maps and case CRPS/CDF pages.',
             f"Contents: {len(shared_page_index)} aggregate verification pages, {len(composite_page_index)} sample-verified physical composite exports, and data coverage notes. Use the PDF bookmarks to navigate.",
             ('Combined union is enabled where saved.' if include_combined_union else 'Combined union is off. JPCZ polygon and Coastal wedge remain separate.'),
             f"Required missing-input rows: {int(readiness['table'].status.ne('saved').sum())}. Observation-product gaps are separately retained in observation_data_coverage.csv and the original panels.",

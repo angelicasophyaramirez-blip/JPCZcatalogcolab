@@ -13,6 +13,7 @@ TARGET = ROOT / "notebooks/37_weathernext2_ensemble_verification.ipynb"
 
 def cell(kind, source):
     source = textwrap.dedent(source).strip() + "\n"
+    if kind == 'code': source = source.replace('from __future__ import annotations\n', '')
     result = {"cell_type": kind, "metadata": {}, "source": source.splitlines(keepends=True)}
     if kind == "code":
         ast.parse(source)
@@ -44,6 +45,7 @@ relative_imports=[ast.get_source_segment(workflow,node) for node in ast.parse(wo
                   if isinstance(node,ast.ImportFrom) and node.level]
 for source in relative_imports:workflow=workflow.replace(source,'',1)
 verification += '\n\n'+(PACKAGE/'verification_leads.py').read_text()
+verification += '\n\n'+(PACKAGE/'forecast_comparison.py').read_text()
 verification += '\n\n'+workflow
 comparison = (PACKAGE/'event_group_reports.py').read_text()
 for source in [ast.get_source_segment(comparison, node) for node in ast.parse(comparison).body
@@ -61,7 +63,7 @@ cells = [
     # Notebook 37 · WeatherNext 2 JPCZ ensemble verification
 
     Compare **vortex-associated versus non-vortex-associated JPCZ events**, using **all 64
-    WN2 members** and ERA5 at **1, 3, 5, 7, 8, 9, and 10 days**, for **925-hPa signed horizontal
+    WN2 members** and ERA5 at **1, 3, 5, 6, 7, 8, 9, and 10 days**, for **925-hPa signed horizontal
     divergence** and **500-hPa geopotential height (metres)**. Negative divergence indicates
     convergence. The observed event categories come
     from Notebook 35's existing completed vortex screen; unchecked cases remain **Unknown**.
@@ -74,13 +76,16 @@ cells = [
     regions. Its new checkpoints and reports live in `with_combined_union/`; the
     existing two-region files are retained.
 
-    **First seven-lead update:** run all cells in order. The default
+    **Day-6 extension:** run all cells in order. The default
     `LOAD_SAVED_RESULTS_ONLY=False` resumes missing source values; it does not
-    discard completed 1/5/10-day checkpoints. New result tables are written under
-    `lead_sets/days_1_3_5_7_8_9_10/`, preserving the old three-lead report folder.
+    discard completed seven-lead checkpoints. New result tables are written under
+    `lead_sets/days_1_3_5_6_7_8_9_10/`, preserving the old three- and seven-lead report folders.
     Union remains off. Section 5c resumes the matching historical-event ERA5 reference
     for each field, checking compatible saved targets before retrieving missing ones.
     Height needs its own reference; divergence values cannot supply height climatology.
+    Day 6 is a real 144-hour forecast, never interpolated between days 5 and 7.
+    Notebook 43 freezes the saved comparison cohort before this extension; section 3a
+    can select that frozen case list while retaining exact saved verification times.
     The independent all-winter schedule remains off.
 
     **After retrieval:** set `LOAD_SAVED_RESULTS_ONLY=True` to redraw only saved
@@ -179,7 +184,9 @@ cells = [
     STUDY_START_UTC = '2023-01-01'  # @param {type:"date"}
     STUDY_END_UTC = ''  # @param {type:"string"} # Optional exclusive UTC date.
     ALLOW_ERA5T = True  # Use and label preliminary references; refresh them on every rerun.
-    VERIFY_LEAD_DAYS = [1, 3, 5, 7, 8, 9, 10]
+    VERIFY_LEAD_DAYS = [1, 3, 5, 6, 7, 8, 9, 10]
+    USE_FROZEN_COMPARISON = True  # Notebook 43 first: retain the reviewed cases, timing and categories.
+    FROZEN_CASES_CSV = DRIVE_ROOT / 'forecast_model_comparison' / 'frozen_cases.csv'
     LOAD_SAVED_RESULTS_ONLY = False  # Resume missing inputs for either field. True = saved tables only.
     VERIFY_FIELDS = [
         {'field':'divergence', 'level':925, 'threshold':-2.0, 'direction':'less'},
@@ -209,6 +216,11 @@ cells = [
             'Each helper cell prints a confirmation when it finishes.')
     catalog, selection_report = read_catalog(
         CATALOG_PATH, NOTEBOOK35_DIR, STUDY_START_UTC, STUDY_END_UTC or None)
+    if USE_FROZEN_COMPARISON:
+        if not FROZEN_CASES_CSV.is_file():
+            raise RuntimeError('Run Notebook 43 through its saved-cohort/timing cell first. '
+                               'For a separate full current-catalog study, set USE_FROZEN_COMPARISON=False.')
+        catalog = select_frozen_catalog(catalog, FROZEN_CASES_CSV)
     if catalog.empty:
         raise ValueError('The current catalog has no events in the configured study window.')
     if RUN_MODE not in ('Pilot', 'Catalog'):
@@ -368,7 +380,7 @@ cells = [
     ## 5b · Every event's CRPS, from saved scores
 
     CRPS is calculated **per event, polygon and lead**, using all 64 members. One event
-    contributes one score per polygon and configured lead (14 for two regions and seven leads). Section 5's boxes summarize all
+    contributes one score per polygon and configured lead (16 for two regions and eight leads). Section 5's boxes summarize all
     event scores; the orange line is their median, and the teal line is their mean.
     Those boxes are neither ensemble spread nor confidence intervals on the mean.
 
@@ -402,6 +414,15 @@ cells = [
     """),
     cell("markdown", """
     ## 5c · Independent ERA5 climatology for CRPSS
+
+    **What does reference mean?** It is a forecast based on past JPCZ conditions:
+    "Without knowing this new case, predict the range seen in historical JPCZ events."
+    The current reference contains **229 events in 2000–2021**, one onset-aligned ERA5
+    value per event and region. These equally weighted values form a distribution;
+    they are not reduced to a single mean, and are not matched separately by month
+    or vortex category. WN2 and this climatological forecast are each scored against
+    the **same new case's ERA5 value**. CRPSS measures the reduction in their mean
+    CRPS errors. This is historical-event climatology, not all winter weather.
 
     Freeze the reference definition before evaluating skill. **Historical JPCZ cases**
     uses one exact onset-aligned ERA5 target per historical merged event in 2000–2021;
@@ -848,11 +869,11 @@ cells = [
          + (PACKAGE/'verification_collection.py').read_text() + '\n' + textwrap.dedent('''
     from IPython.display import display
     import ipywidgets as widgets
-    SAVED_RESULTS = globals().get('base_result_directory', Path('/content/drive/MyDrive/JPCZcatalog_outputs/weathernext2_ensemble_verification/lead_sets/days_1_3_5_7_8_9_10/catalog'))
+    SAVED_RESULTS = globals().get('base_result_directory', Path('/content/drive/MyDrive/JPCZcatalog_outputs/weathernext2_ensemble_verification/lead_sets/days_1_3_5_6_7_8_9_10/catalog'))
     COLLECTION_DIR = SAVED_RESULTS.parent/'review_downloads'
     INCLUDE_EVENT_SCORE_PAGES = False
     BUILD_COLLECTIVE_ASSESSMENT = True
-    INCLUDE_EVENT_CDF_PAGES = True  # Separate CDF PDF; seven leads wrap into readable rows.
+    INCLUDE_EVENT_CDF_PAGES = True  # Separate CDF PDF; eight leads wrap into readable rows.
     DOWNLOAD_ZIP = True  # Download the collection; False keeps the files in Drive only.
     if not SAVED_RESULTS.is_dir():
         from google.colab import drive
@@ -900,7 +921,7 @@ cells = [
     from pathlib import Path
     from google.colab import drive, files
     REPORT = 'Primary PDF' # @param ['Primary PDF', 'Additional diagnostics', 'Event CRPS/CDF PDF', 'Summary PDF', 'All files ZIP']
-    report_folder = Path('/content/drive/MyDrive/JPCZcatalog_outputs/weathernext2_ensemble_verification/lead_sets/days_1_3_5_7_8_9_10/review_downloads')
+    report_folder = Path('/content/drive/MyDrive/JPCZcatalog_outputs/weathernext2_ensemble_verification/lead_sets/days_1_3_5_6_7_8_9_10/review_downloads')
     if not Path('/content/drive/MyDrive').is_dir():
         drive.mount('/content/drive')
     report_names = {'Primary PDF': 'notebook37_saved_figures.pdf',

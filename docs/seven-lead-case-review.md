@@ -1,4 +1,7 @@
-# Seven-lead verification and saved physical case review
+# Day-6 extension and prior seven-lead workflow
+
+The current profile adds day **6**. Start with [the GEFS comparison guide](gefs-matched-comparison.md): run 43 to freeze the reviewed cohort, 37 for the eight-lead extension, 36 with RUN_BATCH=True for member and ensemble-mean maps, then 39. The older seven-lead workflow below documents preserved inputs and outputs; it is not the current default lead set.
+
 
 ## Read shared results before individual cases
 

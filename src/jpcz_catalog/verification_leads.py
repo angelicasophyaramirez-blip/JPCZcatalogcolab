@@ -1,7 +1,7 @@
 """Verification lead configuration, separate from Notebook 36's map defaults."""
 import sys
 
-DEFAULT_VERIFICATION_DAYS = (1, 3, 5, 7, 8, 9, 10)
+DEFAULT_VERIFICATION_DAYS = (1, 3, 5, 6, 7, 8, 9, 10)
 
 
 def configure_verification_leads(days=DEFAULT_VERIFICATION_DAYS, *, namespace=None):

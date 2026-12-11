@@ -54,8 +54,13 @@ For new winter events, start with [Notebook 38](notebooks/38_update_winter_catal
 then refresh Notebooks 35–36 and rerun Notebook 37's rank and reliability stages.
 See [the detector version and seasonal update guide](docs/winter-catalog-updates.md).
 
-Notebook 37's current verification profile uses days **1, 3, 5, 7, 8, 9 and 10**,
+Notebook 37's current verification profile uses days **1, 3, 5, 6, 7, 8, 9 and 10**,
 preserving the original three-lead exports and reusing their physical checkpoints.
+[Notebook 43](notebooks/43_gefs_matched_case_comparison.ipynb) freezes the reviewed
+cohort and prepares exact-time operational GEFS/WN2 inventories before this day-6
+extension. Its default run performs bounded metadata checks only; pressure-level
+resolution and GEFS weather retrieval remain explicit. See the
+[GEFS comparison and run order](docs/gefs-matched-comparison.md).
 [Notebook 39](notebooks/39_saved_event_figure_report.ipynb) joins saved peak physical
 figures, matching composites, group statistics and individual CRPS/CDF pages.
 [Notebook 40](notebooks/40_jma_coastal_station_archive.ipynb) archives JMA coastal

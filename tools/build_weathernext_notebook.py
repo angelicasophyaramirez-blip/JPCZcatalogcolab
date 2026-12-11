@@ -12,6 +12,7 @@ TARGET = ROOT / "notebooks/36_weathernext2_jpcz_forecast_atlas.ipynb"
 
 def cell(kind, source):
     source = textwrap.dedent(source).strip() + "\n"
+    if kind == 'code': source = source.replace('from __future__ import annotations\n', '')
     result = {"cell_type": kind, "metadata": {}, "source": source.splitlines(keepends=True)}
     if kind == "code":
         ast.parse(source)
@@ -21,6 +22,7 @@ def cell(kind, source):
 
 source = SOURCE.read_text()
 core, ui = source.split("# --- Interactive browser ---", 1)
+core += '\n\n' + (ROOT/'src/jpcz_catalog/forecast_comparison.py').read_text()
 cells = [
     cell("markdown", """
     # Notebook 36 · WeatherNext 2 JPCZ forecast atlas
@@ -135,6 +137,8 @@ cells = [
     # Only needed if discovery finds multiple stores for the SAME initialization.
     # Use the exact UTC initialization as key and full predictions.zarr path as value.
     RUN_OVERRIDES = {}
+    USE_FROZEN_COMPARISON = True  # Notebook 43 freezes the reviewed cases before this extension.
+    FROZEN_CASES_CSV = DRIVE_ROOT / 'forecast_model_comparison' / 'frozen_cases.csv'
     """),
     cell("markdown", """
     ## 4 · Load forecast and plotting helpers
@@ -157,6 +161,8 @@ cells = [
     def reload_current_catalog():
         fresh, report = read_catalog(
             CATALOG_PATH, NOTEBOOK35_DIR, STUDY_START_UTC, STUDY_END_UTC or None)
+        if USE_FROZEN_COMPARISON:
+            fresh = select_frozen_catalog(fresh, FROZEN_CASES_CSV)
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         report.to_csv(OUTPUT_DIR / 'event_selection_report.csv', index=False)
         fresh.to_csv(OUTPUT_DIR / 'selected_event_inventory.csv', index=False)
@@ -242,7 +248,7 @@ cells = [
 
     Leave this off while checking the first event. To run later, set `RUN_BATCH = True`.
     The explicit BATCH_MEMBER label selects a fixed native ensemble member; inspect a pilot first. The default batch requests
-    **derived 925-hPa divergence and 500-hPa geopotential height**, with seven leads (1, 3, 5, 7, 8, 9, 10 days). Each missing field/lead is checkpointed independently. Existing matching figures and regional caches are reused.
+    **derived 925-hPa divergence and 500-hPa geopotential height**, with eight leads (1, 3, 5, 6, 7, 8, 9, 10 days). Each missing field/lead is checkpointed independently. Existing matching figures and regional caches are reused.
     Set BATCH_FIELDS to None to use both displayed pilot rows, or list the fields/levels/domains
     you want. Field selection does not change the selected member or the onset target.
     Negative divergence is convergence; values retain their signs.
@@ -261,7 +267,7 @@ cells = [
         {'field':'height', 'level':500, 'domain':(125.,145.,33.,47.)},
     ]
     BATCH_EVENT_GROUP = 'All'  # 'Vortex', 'Non-vortex', or 'Unknown'; independent of the browser filter.
-    BATCH_LEAD_DAYS = [1,3,5,7,8,9,10]
+    BATCH_LEAD_DAYS = [1,3,5,6,7,8,9,10]
     BATCH_MAPS_PER_WORKER = 4  # Serial small maps, then recycle the worker; each figure still saves independently.
     BATCH_MEMBER = 0  # Exact native member label; maps are not ensemble means.
     if RUN_BATCH:
@@ -271,6 +277,27 @@ cells = [
             lead_days=BATCH_LEAD_DAYS,job_runner=make_forecast_job_runner(archive),jobs_per_worker=BATCH_MAPS_PER_WORKER))
     else:
         print('Batch is off. Use the browser to validate one event first.')
+    """),
+    cell("markdown", """
+    ## 8 · Ensemble-mean review panels
+
+    Scott requested the mean forecast across members, rather than reviewing 64
+    separate maps. When RUN_BATCH is enabled above, this stage exports **all-64-member
+    mean fields at days 1, 3 and 5** for both fields. It reuses Notebook 37's regional
+    source caches. Each four-member spatial sum is saved, with at most 16 members
+    processed before the worker exits. A restart retains completed groups and maps.
+    Ensemble spread is saved alongside each mean grid. These are separate from member 0.
+    """),
+    cell("code", """
+    RUN_ENSEMBLE_MEANS = RUN_BATCH  # Enabled with the explicit catalog batch above.
+    MEAN_LEAD_DAYS = [1,3,5]
+    if RUN_ENSEMBLE_MEANS:
+        mean_catalog = catalog
+        if BATCH_LIMIT is not None: mean_catalog = mean_catalog.head(BATCH_LIMIT)
+        display(export_catalog_ensemble_means(mean_catalog, archive, OUTPUT_DIR,
+            fields=BATCH_FIELDS, lead_days=MEAN_LEAD_DAYS, job_runner=make_forecast_job_runner(archive)))
+    else:
+        print('Ensemble-mean batch is off with RUN_BATCH. Existing mean maps remain saved.')
     """),
     cell("markdown", """
     ## Troubleshooting

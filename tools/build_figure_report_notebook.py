@@ -234,8 +234,9 @@ for item in cells:
            36 maps, verified composites, shared ranks/CRPSS and individual CDFs together.
            Shared statistics appear once at the front, grouped by field. Union remains off.
 
-        Notebook 36's selected member, field, level, lead, initialization and target
-        remain explicit. Those maps are not 64-member ensemble means. All saved
+        Notebook 36's field, level, lead, initialization and target remain explicit.
+        Selected-member maps retain their member labels; new ensemble-mean maps are
+        explicitly labelled as means of all 64 members. Both can appear together. All saved
         fields are discovered by default; divergence at 925 hPa and height at 500 hPa
         are requested map checks. Missing maps/fields are listed, never calculated here.
 
@@ -258,7 +259,7 @@ for item in cells:
     if item['id']=='report-config':
         source=''.join(item['source']).replace('START_UTC = None', "START_UTC = '2023-01-01'")
         source += "\nBUILD_LEGACY_MAP_REPORT = False  # Optional older -12/peak/+12 map-only product.\n"
-        source += "VERIFICATION_RESULTS = DRIVE_ROOT/'weathernext2_ensemble_verification/lead_sets/days_1_3_5_7_8_9_10/catalog'\n"
+        source += "VERIFICATION_RESULTS = DRIVE_ROOT/'weathernext2_ensemble_verification/lead_sets/days_1_3_5_6_7_8_9_10/catalog'\n"
         source += "COMPOSITE_MANIFEST = DRIVE_ROOT/'composites/current_verification_cohort/composite_figure_manifest.csv'\n"
         source += "INCLUDE_COMBINED_UNION = False  # Exclude saved union statistics/CDFs; never retrieve or calculate union data here.\n"
         source += "CONTEXT_PLACEMENT = 'front'  # Aggregate assessments/ranks/CRPSS first; individual case maps and CDFs afterward.\n"
@@ -268,7 +269,7 @@ for item in cells:
         source += "MANUAL_EVENT_LIMIT = None  # Optional small pilot; None includes all manual-review events.\n"
         source += "WN2_MAP_FIELDS = None  # Auto-include every saved Notebook 36 field/level; optionally narrow to [(field, level)].\n"
         source += "REQUIRED_WN2_MAP_FIELDS = [('divergence',925), ('height',500)]\n"
-        source += "REQUIRED_LEAD_DAYS = [1,3,5,7,8,9,10]\nBUILD_CACHED_COMPOSITES = True  # Saved regional grids only; no weather retrieval.\n"
+        source += "REQUIRED_LEAD_DAYS = [1,3,5,6,7,8,9,10]\nBUILD_CACHED_COMPOSITES = True  # Saved regional grids only; no weather retrieval.\n"
         item['source']=source.splitlines(keepends=True)
     if item['id'] in ('report-build','report-preview'):
         source=''.join(item['source'])
@@ -297,7 +298,7 @@ for item in cells:
             'refresh their event pages; unchanged pages are reused.\n']
 # One entry point to the current upstream notebooks; no need to hunt through old tabs.
 _intro=next(item for item in cells if item['id']=='report-intro')
-_link_root='https://colab.research.google.com/github/angelicasophyaramirez-blip/JPCZcatalogcolab/blob/bd3592489056714a288a46a8e0bdd3937af07b06/notebooks/'
+_link_root='https://colab.research.google.com/github/angelicasophyaramirez-blip/JPCZcatalogcolab/blob/codex/notebook36-weathernext2/notebooks/'
 _intro['source']+=['\n## Future new-case refresh order\n',
     '\nCurrent completed results can be collected here directly. For new cases, use the upstream order below. Each producer reuses compatible saved work.\n\n',
     '| Order | Notebook | What to run |\n|---|---|---|\n']
@@ -305,12 +306,16 @@ for number,name,description in (
     (38,'38_update_winter_catalog.ipynb','Extend the detector catalog; use its availability and pending-data checks.'),
     (35,'35_imerg_manual_case_review.ipynb','Enable RUN_BATCH for new/changed physical phases and full-window vortex screening. Retry old observation gaps separately with BATCH_RETRY_INCOMPLETE=True.'),
     (41,'41_era5_event_field_exports.ipynb','Export missing additional ERA5 fields and the labelled WN2-matched target.'),
-    (36,'36_weathernext2_jpcz_forecast_atlas.ipynb','Enable RUN_BATCH; choose fields/member. Seven lead maps checkpoint independently.'),
+    (36,'36_weathernext2_jpcz_forecast_atlas.ipynb','Enable RUN_BATCH; eight lead member maps and 1/3/5-day 64-member means checkpoint independently.'),
     (37,'37_weathernext2_ensemble_verification.ipynb','LOAD_SAVED_RESULTS_ONLY=False resumes missing field/member/lead inputs. Finish reference/CRPSS stages and section 9. Union stays off.'),
     (39,'39_saved_event_figure_report.ipynb','Collect saved maps, exact-cohort composites and statistics into both PDFs. No weather retrieval.')):
     _label=f'[Open {number}]({_link_root}{name})' if number!=39 else 'Return to this notebook'
     _intro['source'].append(f'| {number} | {_label} | {description} |\n')
 _intro['source'].append('\nNotebook 40 is the separate station archive. Notebook 42 is a one-time repair for old height contours, not a routine rerun.\n')
+_intro['source'].append('\nFor the frozen model-comparison study, first run [Notebook 43]('+_link_root+'43_gefs_matched_case_comparison.ipynb). '
+    'Then run 37 to add day 6, 36 with RUN_BATCH=True for maps/ensemble means, and return here. '
+    'The eight-lead results have their own folder; existing seven-lead PDFs are retained. '
+    'For a separate growing-catalog study, disable USE_FROZEN_COMPARISON in 36/37 explicitly.\n')
 cells.extend([
     cell('markdown','''
     ## 7 - Physical cases, matching composites and Notebook 37 figures
@@ -340,7 +345,7 @@ cells.extend([
 
     Run Notebook 37 section 9 first. Old three-lead results can be used by changing
     `VERIFICATION_RESULTS` to the original `.../catalog` folder; they do not become
-    seven-lead results by being collected here. This notebook never downloads weather.
+    eight-lead results by being collected here. This notebook never downloads weather.
     ''','integrated-title'),
     cell('code',"print('Casebook helpers loaded in section 3. Section 7 adds saved Notebook 36 forecast maps to the verification cohort.')",'integrated-helpers'),
     cell('code','''

@@ -830,8 +830,10 @@ def draw_panel(ax, panel, features=True):
     grid = ax.gridlines(draw_labels=True, linewidth=.35, color=".4", alpha=.5)
     grid.top_labels = grid.right_labels = False
     grid.xlabel_style = grid.ylabel_style = {"size": 8}
+    member_title = (f"mean of {metadata['ensemble_size']} members" if metadata.get('ensemble_statistic')=='mean'
+                    else f"member {metadata['member']}")
     title = (f"Observed event: {vortex_plot_label(metadata)}\n"
-                 f"{spec.title} | member {metadata['member']} | {metadata['lead_hours'] // 24}-day lead\n"
+                 f"{spec.title} | {member_title} | {metadata['lead_hours'] // 24}-day lead\n"
                  f"Init: {utc_naive(metadata['init_time']):%Y-%m-%d %H:%M} UTC\n"
                  f"Valid: {utc_naive(metadata['valid_time']):%Y-%m-%d %H:%M} UTC")
     if spec.key == "ertel_pv":
@@ -1029,6 +1031,142 @@ def export_single_forecast_map(archive,cache_dir,row,request,member,spec,domain,
     (folder/'settings.json').write_text(json.dumps([stable],indent=2))
     (folder/'complete.json').write_text(json.dumps(dict(signature=signature,forecast_panels=1)))
     return dict(output_dir=str(folder),figure=str(stem.with_suffix('.pdf')))
+
+
+def ensemble_mean_identity(row, request, spec, domain, overrides=None, *, archive_root=ARCHIVE_ROOT):
+    """Mean-map identity excludes lead-set size, so day 6 cannot invalidate day 5."""
+    return json.loads(json.dumps(dict(version=1, statistic='mean of all 64 native member fields',
+        review_key=str(row.review_key), event_number=int(row.event_number), field=spec.key,
+        level_hpa=spec.level, units=spec.units, variables=spec.variables, domain=domain,
+        archive_root=archive_root, conversion=spec.conversion, limits=spec.limits,
+        palette=spec.palette, plot_style_version=PLOT_STYLE_VERSION,
+        init_time=iso_utc(request['init_time']), valid_time=iso_utc(request['valid_time']),
+        lead_hours=int(request['lead_hours']), overrides=overrides or {},
+        diagnostic=diagnostic_settings(None,spec,domain), **vortex_label_metadata(row)), sort_keys=True))
+
+
+def ensemble_mean_folder(output_dir, identity):
+    signature=hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()[:16]
+    return Path(output_dir)/f"event_{identity['event_number']:04d}_mean64_{identity['field']}_{identity['lead_hours']:03d}_{signature}"
+
+
+def ensemble_mean_part(archive, row, request, spec, domain, output_dir, member_start, member_stop):
+    """At most 16 members per process; checkpoint each four-member spatial sum."""
+    identity=ensemble_mean_identity(row,request,spec,domain,archive.overrides,archive_root=archive.root)
+    folder=ensemble_mean_folder(output_dir,identity);folder.mkdir(parents=True,exist_ok=True)
+    store,source=archive.run(request['init_time']);labels=source.sample.values.tolist()
+    if len(labels)!=64 or len(set(map(str,labels)))!=64:raise ValueError('Mean maps require all 64 distinct native members.')
+    if not 0<=member_start<member_stop<=64 or member_start%4 or member_stop%4 or member_stop-member_start>16:
+        raise ValueError('A mean-map worker handles at most four complete four-member groups.')
+    stencil=pv_pressure_stencil(source.level.values,spec.level)[0] if spec.key=='ertel_pv' else None
+    for start in range(member_start,member_stop,4):
+        group_identity={**identity,'store':store,'members':[str(v) for v in labels[start:start+4]]}
+        encoded=json.dumps(group_identity,sort_keys=True);path=folder/f'group_{start:02d}.nc'
+        if path.is_file():
+            try:
+                with xr.open_dataset(path) as saved:
+                    if (saved.attrs.get('identity')==encoded and saved.attrs.get('member_count')==4
+                            and np.isfinite(saved.field_sum.values).all()
+                            and np.isfinite(saved.field_sum_squares.values).all()):continue
+            except (OSError,ValueError,KeyError):pass
+        block=forecast_input_group(archive,store,source,request,spec,diagnostic_domain(source,domain),
+                                   start,start+4,level_stencil=stencil)
+        field=(derive_field(block,spec,domain) if spec.key in DERIVED_FIELDS else convert_field(block,spec)).value
+        field=field.sel(lat=slice(domain[2],domain[3]),lon=slice(domain[0],domain[1]))
+        if field.sizes.get('sample')!=4 or not np.isfinite(field.values).all():raise ValueError('Incomplete mean-map member group.')
+        saved=xr.Dataset({'field_sum':field.sum('sample'), 'field_sum_squares':(field**2).sum('sample')},
+                         attrs={'identity':encoded,'member_count':4})
+        temporary=path.with_name('.'+path.name+'.tmp');saved.to_netcdf(temporary);temporary.replace(path)
+        del saved,field,block;gc.collect()
+    return {'folder':str(folder),'member_start':member_start,'member_stop':member_stop}
+
+
+def export_ensemble_mean_map(row,request,spec,domain,output_dir,*,overrides=None,features=True,archive_root=ARCHIVE_ROOT):
+    """Assemble 16 saved sums; no weather reader or 64-member array is needed."""
+    import matplotlib.pyplot as plt
+    import cartopy.crs as ccrs
+    identity=ensemble_mean_identity(row,request,spec,domain,overrides,archive_root=archive_root)
+    folder=ensemble_mean_folder(output_dir,identity);total=total2=None;members=[];store=None
+    for start in range(0,64,4):
+        with xr.open_dataset(folder/f'group_{start:02d}.nc') as saved:
+            meta=json.loads(saved.attrs['identity'])
+            if any(meta.get(k)!=v for k,v in identity.items()) or saved.attrs.get('member_count')!=4:
+                raise ValueError('Mean-map group identity mismatch.')
+            if store is not None and meta['store']!=store:raise ValueError('Mean-map groups use different forecast stores.')
+            store=meta['store'];members.extend(meta['members'])
+            a,b=saved.field_sum.load(),saved.field_sum_squares.load()
+            if not np.isfinite(a).all() or not np.isfinite(b).all():raise ValueError('Nonfinite mean-map spatial sum.')
+            if total is not None:
+                if not total.lat.equals(a.lat) or not total.lon.equals(a.lon):raise ValueError('Mean-map grids differ.')
+                total=total+a;total2=total2+b
+            else:total,total2=a.copy(deep=True),b.copy(deep=True)
+    if len(members)!=64 or len(set(members))!=64:raise ValueError('Mean-map membership is incomplete or duplicated.')
+    mean=total/64;spread=np.sqrt(xr.where(total2/64-mean**2>0,total2/64-mean**2,0))
+    if not np.isfinite(mean).all():raise ValueError('Nonfinite ensemble mean.')
+    data=xr.Dataset({'value':mean,'ensemble_std':spread},attrs={'identity':json.dumps(identity,sort_keys=True),
+        'member_count':64,'source_members':json.dumps(members),'store':store})
+    path=folder/'ensemble_mean.nc';temporary=folder/'.ensemble_mean.tmp.nc';data.to_netcdf(temporary);temporary.replace(path)
+    metadata={**identity,'member':'ensemble_mean_64','field_title':spec.title,'row_index':0,
+        'ensemble_statistic':'mean','ensemble_size':64,'source_members':json.dumps(members),
+        'event_start':iso_utc(row.event_start),'event_end':iso_utc(row.event_end),'event_peak':iso_utc(row.event_peak),
+        'onset_offset_hours':float((utc_naive(request['valid_time'])-utc_naive(row.event_start))/pd.Timedelta(hours=1)),
+        'palette':spec.palette,'display_min':spec.limits[0],'display_max':spec.limits[1],
+        'conversion':spec.conversion,'plot_style_version':PLOT_STYLE_VERSION,'store':store}
+    panel={'data':data,'metadata':metadata,'spec':spec,'domain':tuple(domain)}
+    fig,ax=plt.subplots(figsize=(8,6.8),subplot_kw={'projection':ccrs.PlateCarree()});fig.subplots_adjust(bottom=.16,top=.83)
+    artist=draw_panel(ax,panel,features);fig.colorbar(artist,ax=ax,shrink=.8,pad=.08,label=colorbar_label(spec))
+    fig.suptitle(f"JPCZ event {int(row.event_number)} | WN2 mean of all 64 members",fontsize=12)
+    fig.text(.07,.035,'Mean of member fields; ensemble spread retained in ensemble_mean.nc.\nGoogle DeepMind / Google Research, CC BY 4.0. Pressure-level fields are unmasked below the surface.',fontsize=7)
+    stem=folder/f"row1_{spec.key}_lead{int(request['lead_hours']):03d}h"
+    try:
+        for extension in ('png','pdf'):
+            target=stem.with_suffix('.'+extension);temporary=target.with_name('.'+target.stem+'.tmp'+target.suffix)
+            fig.savefig(temporary,dpi=180,bbox_inches='tight');temporary.replace(target)
+    finally:plt.close(fig)
+    pd.DataFrame([metadata]).to_csv(folder/'forecast_metadata.csv',index=False)
+    (folder/'settings.json').write_text(json.dumps([metadata],indent=2))
+    marker=folder/'.complete.tmp.json'
+    marker.write_text(json.dumps({'identity':identity,'forecast_panels':1,'ensemble_size':64,
+        'grid_sha256':hashlib.sha256(path.read_bytes()).hexdigest()}));marker.replace(folder/'complete.json')
+    return {'output_dir':str(folder),'figure':str(stem.with_suffix('.pdf'))}
+
+
+def export_catalog_ensemble_means(catalog,archive,output_dir,*,fields=None,lead_days=(1,3,5),job_runner,progress=print):
+    """Review panels requested by Scott; source chunks shared with Notebook 37."""
+    configurations=fields or [{'field':'divergence','level':925,'domain':(125.,145.,33.,47.)},
+                              {'field':'height','level':500,'domain':(125.,145.,33.,47.)}]
+    rows=[]
+    for _,row in catalog.iterrows():
+        for configuration in configurations:
+            spec=replace(FIELD_PRESETS[configuration['field']],level=int(configuration['level']))
+            domain=configuration['domain']
+            for day in lead_days:
+                request=forecast_requests(row,lead_hours=(int(day)*24,)).iloc[0].to_dict()
+                identity=ensemble_mean_identity(row,request,spec,domain,archive.overrides,archive_root=archive.root)
+                folder=ensemble_mean_folder(Path(output_dir)/'figures',identity)
+                try:
+                    marker=json.loads((folder/'complete.json').read_text())
+                    cached=(marker.get('identity')==identity and marker.get('ensemble_size')==64 and
+                            all((folder/f'row1_{spec.key}_lead{int(day)*24:03d}h.{ext}').is_file() for ext in ('png','pdf'))
+                            and (folder/'ensemble_mean.nc').is_file()
+                            and marker.get('grid_sha256')==hashlib.sha256((folder/'ensemble_mean.nc').read_bytes()).hexdigest())
+                except (OSError,ValueError):cached=False
+                payload={'row':row.to_dict(),'request':request,'spec':spec.__dict__,'domain':domain,'output_dir':str(Path(output_dir)/'figures')}
+                try:
+                    if not cached:
+                        for start in range(0,64,16):
+                            job_runner('atlas_mean_part',{**payload,'member_start':start,'member_stop':start+16})
+                        job_runner('atlas_mean_export',payload)
+                    status='saved'
+                    detail='reused complete 64-member mean' if cached else 'exported mean of 64 member fields'
+                except Exception as error:status,detail='failed',f'{type(error).__name__}: {error}'
+                rows.append(dict(event_number=int(row.event_number),review_key=row.review_key,field=spec.key,
+                                 pressure_hpa=spec.level,lead_days=day,status=status,detail=detail,output_dir=str(folder)))
+                progress(f"WN2 ensemble mean | event {int(row.event_number)} | {spec.key} | {day} d: {status}")
+                Path(output_dir).mkdir(parents=True,exist_ok=True)
+                temporary=Path(output_dir)/'.ensemble_mean_status.tmp.csv';pd.DataFrame(rows).to_csv(temporary,index=False)
+                temporary.replace(Path(output_dir)/'ensemble_mean_status.csv')
+    return pd.DataFrame(rows)
 
 
 def export_catalog_map_leads(catalog,archive,output_dir,*,member=0,fields=None,

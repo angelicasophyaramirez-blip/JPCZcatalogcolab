@@ -209,7 +209,8 @@ def plot_collective_assessment(blocks, metrics):
     dates = pd.to_datetime(all_cases.valid_time_utc, utc=True)
     preliminary = int(all_cases.reference_product.eq('ERA5T').sum()) if 'reference_product' in all_cases else 0
     reference_counts = sorted(metrics.reference_targets.dropna().astype(int).unique())
-    reference_label = ' / '.join(map(str,reference_counts))+' saved historical targets' if reference_counts else 'matching historical reference unavailable'
+    reference_label = ('historical JPCZ-event climatology; '+' / '.join(map(str,reference_counts))+' past targets'
+                       if reference_counts else 'matching historical reference unavailable')
     fig = _assessment_base('Collective forecast assessment',
         f'{first.field_title} | {len(all_cases)} observed JPCZ cases | 64 members | {dates.min():%Y-%m-%d} to {dates.max():%Y-%m-%d} | preliminary ERA5T: {preliminary}')
     if metrics.lead_days.nunique() > 3:
