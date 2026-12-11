@@ -16,6 +16,9 @@ embedded = (ROOT / 'src/jpcz_catalog/figure_report.py').read_text()
 embedded += f'\nimport re\nimport numpy as np\nVORTEX_LABEL_SCHEME = {scheme!r}\n\n' + label_helpers + '\n'
 embedded += '\n' + (PACKAGE/'research_casebook.py').read_text()
 embedded += '\n' + (PACKAGE/'cached_composites.py').read_text()
+_comparison_source=(PACKAGE/'gefs_skill.py').read_text()
+embedded += '\n' + next(ast.get_source_segment(_comparison_source,node) for node in ast.parse(_comparison_source).body
+                        if isinstance(node,ast.FunctionDef) and node.name=='combine_discussion_overview') + '\n'
 
 
 def cell(kind, source, name):
@@ -313,7 +316,8 @@ for number,name,description in (
     _intro['source'].append(f'| {number} | {_label} | {description} |\n')
 _intro['source'].append('\nNotebook 40 is the separate station archive. Notebook 42 is a one-time repair for old height contours, not a routine rerun.\n')
 _intro['source'].append('\nFor the frozen model-comparison study, first run [Notebook 43]('+_link_root+'43_gefs_matched_case_comparison.ipynb). '
-    'Then run 37 to add day 6, 36 with RUN_BATCH=True for maps/ensemble means, and return here. '
+    'Then run 37 to add day 6, 36 with RUN_BATCH=True for maps/ensemble means, '
+    '[44 for saved GEFS/WN2 scores]('+_link_root+'44_gefs_wn2_native_grid_skill.ipynb), and return here. '
     'The eight-lead results have their own folder; existing seven-lead PDFs are retained. '
     'For a separate growing-catalog study, disable USE_FROZEN_COMPARISON in 36/37 explicitly.\n')
 cells.extend([
@@ -374,6 +378,18 @@ cells.extend([
             required_lead_days=REQUIRED_LEAD_DAYS,
             vortex_screen_root=ERA5_FIGURE_ROOT/'vortex_screen',
             station_match_file=DRIVE_ROOT/'jma_coastal_station_archive/event_station_matches.csv')
+        if integrated.get('discussion_pdf'):
+            _model_overview=combine_discussion_overview(integrated['discussion_pdf'],
+                DRIVE_ROOT/'forecast_model_comparison/native_grid_skill',
+                REPORT_DIR/'physical_and_statistics/notebook39_model_comparison_overview.pdf',
+                _cohort.review_key.unique())
+            if _model_overview['included']:
+                integrated['discussion_pdf']=Path(_model_overview['pdf'])
+                _state_path=REPORT_DIR/'physical_and_statistics/casebook_build_summary.json'
+                _state=json.loads(_state_path.read_text());_state['discussion_pdf']=_model_overview['pdf']
+                _state['gefs_comparison']=_model_overview;_state_path.write_text(json.dumps(_state,indent=2))
+            else:
+                print('GEFS overview:',_model_overview['reason'])
         print('WN2 casebook:',integrated['pdf'])
         print('Compact discussion overview:',integrated.get('discussion_pdf'))
         print('Casebook:',integrated['events'],'events;',integrated['pages'],'pages')

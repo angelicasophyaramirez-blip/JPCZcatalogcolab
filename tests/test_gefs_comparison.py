@@ -12,6 +12,16 @@ from jpcz_catalog import forecast_comparison as c
 from jpcz_catalog import gefs_archive as g
 
 
+def test_original_regions_fit_the_approved_half_degree_grid():
+    from jpcz_catalog.weathernext_atlas import POLYGONS
+    coverage=g.polygon_grid_coverage(POLYGONS)
+    half=coverage.loc[coverage.grid_degrees.eq(.5)].set_index('polygon')
+    assert half.loc['JPCZ polygon','centre_cells']==71
+    assert half.loc['Coastal wedge','centre_cells']==70
+    assert half.fully_contained_boxes.gt(1).all()
+    assert coverage.usable.all()
+
+
 def cases():
     return pd.DataFrame([dict(event_number=247,review_key='case-247',event_start_utc='2023-11-16T14:00:00Z',
         event_end_utc='2023-11-17T00:00:00Z',event_peak_utc='2023-11-16T18:00:00Z',

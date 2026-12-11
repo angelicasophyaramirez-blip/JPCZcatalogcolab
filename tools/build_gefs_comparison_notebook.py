@@ -36,10 +36,13 @@ cells=[
 cell('markdown','''
 # Notebook 43 · Operational GEFS and WN2: the same reviewed cases
 
-**Start here before extending Notebook 37 to day 6.** Run all cells with the defaults:
-this freezes the saved case cohort, writes an exact timing plan for both models,
-checks existing WN2/ERA5 tables, and reads a bounded number of small GEFS inventories.
-**Defaults do not download GEFS weather fields or additional WN2 forecasts.**
+**Start here before extending Notebook 37 to day 6.** Scott approved the published
+**0.5° GEFS pressure-level output**. Run all cells to freeze cases, verify region
+coverage, retrieve GEFS and the requested extra WN2 cycles, and save progress to Drive.
+**This is now a long retrieval notebook.** Every member/field is checkpointed, and
+rerunning reuses validated saved data. Set the retrieval switches off for an audit only.
+After a disconnect, run setup cells 1–4, then resume retrieval cell 6 or 7;
+the online inventory preview in cell 5 is optional on a restart.
 
 The current saved study contains **43 cases**, 925-hPa divergence and 500-hPa
 geopotential height, JPCZ polygon and coastal wedge, Vortex/Non-vortex/All. The count
@@ -52,8 +55,10 @@ It is **historical JPCZ-event climatology**: the range of ERA5 values from **229
 in 2000–2021**, one onset-aligned snapshot per event and region, pooled across NDJF.
 It is not just their mean and not all winter weather. WN2 and the historical-value
 distribution are separately scored against the same newer case's ERA5 value.
-CRPSS = 100 × (1 − mean model CRPS / mean climatology CRPS). New grid definitions
-need matching ERA5/reference calculations; native-grid values cannot silently substitute.
+CRPSS = 100 × (1 − mean model CRPS / mean climatology CRPS). ERA5's verifying
+quantity and its historical reference stay unchanged. GEFS is evaluated as published
+at 0.5°, WN2 as previously verified. A future common-grid sensitivity experiment
+would require recomputing ERA5 and its matching reference; this run does not do that.
 
 ## Timing
 
@@ -72,8 +77,10 @@ never counted as extra independent events.
 Use `s3://noaa-gefs-pds`, `atmos`, **gep01–gep30**; **gec00** is a separate control.
 `geavg` and `gespr` are not member inputs. The 0.25° selected-field product checked
 in this archive lacks our 925-hPa winds and 500-hPa height. The 0.5° pressure-level
-product contains them. **GEFS_PRODUCT remains pending until the resolution choice
-with Scott is settled.** No interpolation is labelled native 0.25°.
+product contains them. **GEFS_PRODUCT='0p50' is approved.** No interpolation is
+labelled native 0.25°. Divergence is derived from each member's native 0.5° winds
+with a two-cell halo. Resolution affects the comparison, especially low-level
+convergence; it does not isolate model differences at identical spatial resolution.
 
 Sources: [NOAA product inventory](https://www.nco.ncep.noaa.gov/pmb/products/gens/),
 [operational bucket](https://noaa-gefs-pds.s3.amazonaws.com/index.html),
@@ -109,6 +116,21 @@ schedule=comparison.comparison_schedule(cases,LEAD_DAYS,all_cycles=INCLUDE_ALL_I
 comparison.atomic_csv(schedule,COMPARISON_DIR/'timing_plan.csv')
 comparison.atomic_csv(schedule.loc[schedule.matched_original_timing],COMPARISON_DIR/'matched_timing_plan.csv')
 comparison.atomic_csv(schedule.loc[~schedule.matched_original_timing],COMPARISON_DIR/'additional_cycles_plan.csv')
+POLYGONS=None  # Exact original vertices injected by the builder.
+grid_coverage=gefs.polygon_grid_coverage(POLYGONS)
+comparison.atomic_csv(grid_coverage,COMPARISON_DIR/'polygon_grid_coverage.csv')
+gefs_coverage=grid_coverage.loc[grid_coverage.grid_degrees.eq(.5)]
+if not gefs_coverage.usable.all() or gefs_coverage.fully_contained_boxes.lt(1).any():
+    raise ValueError('A region cannot contain a complete 0.5-degree box. Review geometry before retrieval.')
+gefs.atomic_json(COMPARISON_DIR/'comparison_policy.json',{
+    'approval':'Scott: use published 0.5-degree GEFS pressure-level output',
+    'gefs_output_grid_degrees':0.5,'spatial_policy':'native model grids; same original polygons and exact valid times',
+    'era5_truth':'unchanged saved native-grid ERA5 polygon means',
+    'climatology':'unchanged 229 historical JPCZ-event ERA5 values; same verifying quantity',
+    'wn2':'existing native-grid calculation retained; missing exact runs retrieved',
+    'limitation':'925-hPa derivatives and polygon boundary sampling depend on grid spacing',
+    'common_grid_regridding':False,'combined_union':False})
+display(grid_coverage[['polygon','grid_degrees','centre_cells','fully_contained_boxes','represented_area_km2']])
 print(f'{len(cases)} frozen cases; {len(schedule)} forecast requests per model before expanding members/fields.')
 print('Timing is frozen from the saved verification results; peak physical figures remain separate.')
 display(cases)
@@ -132,7 +154,7 @@ CHECK_GEFS_AVAILABILITY=True
 INVENTORY_OBJECTS_PER_RUN=40  # None checks all remaining metadata; completed indexes are reused.
 # Representative members include the ends of the perturbation range and separate control.
 # This is a metadata sample, not a claim that all 30 members exist. Retrieval validates every requested member.
-audit_plan=gefs.inventory_plan(schedule,members=('gep01','gep30','gec00'))
+audit_plan=gefs.inventory_plan(schedule,products=('0p50',),members=('gep01','gep30','gec00'))
 if CHECK_GEFS_AVAILABILITY:
     availability=gefs.audit_inventory(audit_plan,COMPARISON_DIR/'gefs/inventory',
         max_objects=INVENTORY_OBJECTS_PER_RUN)
@@ -141,11 +163,11 @@ else:
     print('Online metadata check skipped; saved timing/coverage tables are ready.')
 ''','gefs-audit'),
 cell('markdown','''
-## 6 · GEFS weather retrieval — only after choosing the pressure-level output
+## 6 · Approved GEFS 0.5° pressure-level retrieval
 
-Leave the defaults below while awaiting Scott. Once settled, select the verified
-archived product explicitly. A pass handles a bounded number of **member × field**
-jobs; `None` resumes all remaining work. The global file is never downloaded whole:
+Scott approved native-grid analysis using the published 0.5° fields. The existing
+polygons are checked above before retrieval. A pass handles **member × field**
+jobs; `None` resumes all remaining work in memory-bounded workers. The global file is never downloaded whole:
 each required GRIB record is fetched by validated byte range, decoded in a fresh
 process, cropped to the study region with a derivative halo, and released.
 
@@ -154,42 +176,41 @@ to Drive; **complete.json is written last**. Failed/interrupted items remain pen
 Only validated complete checkpoints are skipped. The optional control is never
 silently added to the 30-member perturbation ensemble. All four cycles remain distinct.
 
-These inputs do not yet establish a common-grid comparison or matching climatology.
-That scientific processing choice remains explicit until Scott's response.
+This is a native-grid comparison: GEFS 0.5° versus the existing WN2/ERA5 calculations.
+All models use the same event identities, valid times, fields, units and polygons.
+Notebook 44 scores the saved members against the unchanged ERA5 truth and reference,
+keeping resolution differences visible rather than inventing finer GEFS information.
 ''','retrieval-help'),
 cell('code','''
-# @title 6 · Optional resumable GEFS field retrieval
-GEFS_PRODUCT='pending'  # @param ["pending", "0p50"]
-RUN_GEFS_RETRIEVAL=False
+# @title 6 · Resumable GEFS field retrieval
+GEFS_PRODUCT='0p50'
+RUN_GEFS_RETRIEVAL=True  # Now approved. False = audit/report-only pass.
 INCLUDE_CONTROL=False
-MEMBER_FIELDS_PER_RUN=60  # 30 perturbed members × two fields for one forecast; None = all missing.
+MEMBER_FIELDS_PER_RUN=None  # All missing jobs; set 60 for a bounded pilot pass.
 if RUN_GEFS_RETRIEVAL and GEFS_PRODUCT!='pending':
     members=(*gefs.PERTURBED_MEMBERS,'gec00') if INCLUDE_CONTROL else gefs.PERTURBED_MEMBERS
     retrieval_plan=gefs.inventory_plan(schedule,products=(GEFS_PRODUCT,),members=members)
-    POLYGONS=None
-    # Exact existing vertices are injected by the builder below; do not redraw the polygons.
     status=gefs.retrieve_plan(retrieval_plan,COMPARISON_DIR/'gefs',POLYGONS,
         product=GEFS_PRODUCT,max_jobs=MEMBER_FIELDS_PER_RUN)
     values=gefs.collect_member_values(retrieval_plan,COMPARISON_DIR/'gefs',POLYGONS,product=GEFS_PRODUCT)
     display(status.groupby(['field_id','status']).size().rename('member_fields').reset_index())
 else:
-    print('GEFS weather retrieval skipped. Resolution choice pending or retrieval switch off; existing data retained.')
+    print('GEFS weather retrieval switched off; approved 0.5-degree settings and saved data retained.')
 ''','gefs-retrieve'),
 cell('markdown','''
-## 7 · Optional WN2 extra cycles
+## 7 · Matching WN2 extra cycles
 
-First run the updated **Notebook 37** for the frozen cases and eight exact integer-day
-leads. Rerun cell 4 here to recognize those saved values. This optional stage then
-requests only still-missing runs, including your 00/06/12/18Z extension, at the exact
+The updated **Notebook 37** fills the original matched runs, including day 6.
+This stage requests only missing **additional cycles** from the 00/06/12/18Z extension, at the exact
 forecast hours in the timing table. It authenticates to your existing approved WN2
 account, reuses four-member source checkpoints, and keeps extension exports separate
 from the original study. It never substitutes another initialization or valid time.
 ERA5 is already at the same fixed valid time; missing verifying values are filled by 37.
 ''','wn2-extension-help'),
 cell('code','''
-# @title 7 · Optional WN2 extra-cycle retrieval (off for the first inventory pass)
-RUN_WN2_CYCLE_EXTENSION=False
-WN2_REQUESTS_PER_RUN=2  # Each request uses 64 members; None resumes all missing.
+# @title 7 · Resumable WN2 extra-cycle retrieval
+RUN_WN2_CYCLE_EXTENSION=True  # Requested additional cycles; False = skip this long stage.
+WN2_REQUESTS_PER_RUN=None  # Each request uses 64 members; set 2 for a bounded pilot.
 PROJECT_ID=''
 if RUN_WN2_CYCLE_EXTENSION:
     subprocess.run([sys.executable,'-m','pip','install','-q','xarray>=2026.4,<2027',
@@ -202,7 +223,7 @@ if RUN_WN2_CYCLE_EXTENSION:
 textwrap.indent(worker_bootstrap_source(),'    ')+'''
     archive=GoogleCloudArchive(credentials,PROJECT_ID or detected_project or '',lazy_indexing=True,
                               input_cache_dir=DRIVE_ROOT/'wn2_shared_inputs')
-    status=comparison.resume_wn2_extension(coverage,archive,COMPARISON_DIR/'wn2_extension',
+    status=comparison.resume_wn2_extension(coverage.loc[~coverage.matched_original_timing],archive,COMPARISON_DIR/'wn2_extension',
         {'divergence_925hpa':FIELD_PRESETS['divergence'],'height_500hpa':FIELD_PRESETS['height']},
         make_forecast_job_runner(archive),max_requests=WN2_REQUESTS_PER_RUN)
     display(status.groupby(['field_id','status']).size().rename('requests').reset_index())
@@ -211,7 +232,7 @@ textwrap.indent(worker_bootstrap_source(),'    ')+'''
     comparison.atomic_csv(coverage,COMPARISON_DIR/'wn2_era5_input_coverage.csv')
     comparison.atomic_csv(coverage.loc[coverage.wn2_status.ne('saved')],COMPARISON_DIR/'missing_wn2_requests.csv')
 else:
-    print('WN2 extra-cycle retrieval skipped. Proceed to Notebook 37 for day 6 first.')
+    print('WN2 extra-cycle retrieval switched off. Original matched runs/day 6 are handled by Notebook 37.')
 ''','wn2-extension'),
 cell('code','''
 # @title 8 · Save the next-step summary and a small metadata ZIP
@@ -220,14 +241,15 @@ summary={'frozen_cases':len(cases),'lead_days':LEAD_DAYS,
     'all_initialization_cycles_requested':INCLUDE_ALL_INITIALIZATION_CYCLES,
     'resolution_decision':GEFS_PRODUCT,'gefs_weather_retrieval_enabled':RUN_GEFS_RETRIEVAL,
     'original_results_modified':False,'combined_union':False,
-    'next':'37 for day 6; 36 batch for eight lead maps and mean panels; 39 for updated PDFs',
-    'gefs_comparison_status':'awaiting resolution/spatial-processing decision; inventory is not a completed model comparison',
+    'next':'37 for day 6; 36 for maps; 44 for GEFS/WN2 scores; 39 for updated PDFs',
+    'gefs_comparison_status':'0.5-degree native-grid policy approved; score saved paired inputs in Notebook 44',
     'reference':'229 historical JPCZ-event ERA5 targets, 2000–2021; current native-grid reference retained'}
 gefs.atomic_json(COMPARISON_DIR/'workflow_status.json',summary)
 bundle=COMPARISON_DIR/'comparison_inventory.zip'
 files=[COMPARISON_DIR/name for name in ('frozen_cases.csv','cohort_definition.json','timing_plan.csv',
     'matched_timing_plan.csv','additional_cycles_plan.csv','wn2_era5_input_coverage.csv',
-    'missing_wn2_requests.csv','workflow_status.json','gefs/inventory/availability.csv')]
+    'missing_wn2_requests.csv','workflow_status.json','comparison_policy.json','polygon_grid_coverage.csv',
+    'gefs/inventory/availability.csv')]
 with ZipFile(bundle,'w',ZIP_DEFLATED) as archive_zip:
     for path in files:
         if path.is_file():archive_zip.write(path,str(path.relative_to(COMPARISON_DIR)))
@@ -243,10 +265,9 @@ display(HTML('<p>Use the Files sidebar to download comparison_inventory.zip, or 
 tree=ast.parse((PACKAGE/'weathernext_atlas.py').read_text())
 polygons=next(ast.literal_eval(node.value) for node in tree.body if isinstance(node,ast.Assign)
               and any(isinstance(t,ast.Name) and t.id=='POLYGONS' for t in node.targets))
-item=next(c for c in cells if c['id']=='gefs-retrieve')
+item=next(c for c in cells if c['id']=='freeze')
 source=''.join(item['source'])
-start=source.index('    POLYGONS=');stop=source.index('    status=gefs.retrieve_plan',start)
-source=source[:start]+f'    POLYGONS={polygons!r}\n'+source[stop:]
+source=source.replace('POLYGONS=None  # Exact original vertices injected by the builder.',f'POLYGONS={polygons!r}')
 compile(source,'gefs-retrieve','exec');item['source']=source.splitlines(keepends=True)
 notebook=dict(nbformat=4,nbformat_minor=5,metadata={'colab':{'name':TARGET.name,'provenance':[]},
     'kernelspec':{'name':'python3','display_name':'Python 3'},'language_info':{'name':'python','version':'3.12'}},cells=cells)

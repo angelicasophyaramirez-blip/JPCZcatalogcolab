@@ -58,8 +58,10 @@ Notebook 37's current verification profile uses days **1, 3, 5, 6, 7, 8, 9 and 1
 preserving the original three-lead exports and reusing their physical checkpoints.
 [Notebook 43](notebooks/43_gefs_matched_case_comparison.ipynb) freezes the reviewed
 cohort and prepares exact-time operational GEFS/WN2 inventories before this day-6
-extension. Its default run performs bounded metadata checks only; pressure-level
-resolution and GEFS weather retrieval remain explicit. See the
+extension. Scott approved its published **0.5-degree pressure-level output**;
+its default run now retrieves missing GEFS and extra-cycle WN2 inputs with
+per-member checkpoints. [Notebook 44](notebooks/44_gefs_wn2_native_grid_skill.ipynb)
+scores the saved native-grid comparison before Notebook 39 rebuilds the overview. See the
 [GEFS comparison and run order](docs/gefs-matched-comparison.md).
 [Notebook 39](notebooks/39_saved_event_figure_report.ipynb) joins saved peak physical
 figures, matching composites, group statistics and individual CRPS/CDF pages.

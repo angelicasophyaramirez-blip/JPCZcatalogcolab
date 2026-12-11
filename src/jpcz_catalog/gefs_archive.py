@@ -27,6 +27,33 @@ EARTH_RADIUS_M = 6371000.
 ALGORITHM = 'gefs_regional_v1_spherical_second_order_float64'
 
 
+def polygon_grid_coverage(polygons, spacings=(.5,.25), *, domain=DOMAIN):
+    """Count actual centre-mask cells and fully contained boxes on anchored output grids.
+
+    This is a spatial-support check, not a count of independent observations.
+    Centre inclusion matches the existing polygon-mean calculation exactly.
+    """
+    from matplotlib.path import Path as PolygonPath
+    west,east,south,north=domain;rows=[]
+    for spacing in spacings:
+        if not np.isfinite(spacing) or spacing<=0:raise ValueError('Positive grid spacing required.')
+        lat=np.arange(np.ceil(south/spacing)*spacing,north+spacing/2,spacing)
+        lon=np.arange(np.ceil(west/spacing)*spacing,east+spacing/2,spacing)
+        xx,yy=np.meshgrid(lon,lat);points=np.column_stack((xx.ravel(),yy.ravel()))
+        for region,vertices in polygons.items():
+            polygon=PolygonPath(vertices);inside=polygon.contains_points(points)
+            full=np.ones(len(points),dtype=bool)
+            for x,y in ((-.5,-.5),(-.5,.5),(.5,-.5),(.5,.5)):
+                full &= polygon.contains_points(points+spacing*np.array([x,y]))
+            rows.append(dict(polygon=region,grid_degrees=spacing,centre_cells=int(inside.sum()),
+                fully_contained_boxes=int(full.sum()),
+                represented_area_km2=float((EARTH_RADIUS_M*np.deg2rad(spacing))**2*
+                    np.cos(np.deg2rad(points[inside,1])).sum()/1e6),
+                usable=bool(inside.any()),weighting='cos(latitude); grid-cell centres inside original polygon',
+                note='Grid cells are spatial samples, not independent events. Boundary cells differ by resolution.'))
+    return pd.DataFrame(rows)
+
+
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
 
@@ -341,6 +368,8 @@ def retrieve_plan(plan,destination,polygons,*,product=None,max_jobs=30,runner=No
     if product not in PRODUCTS:raise ValueError('Explicit product choice required.')
     runner=runner or run_bounded_job;attempted=0;rows=[]
     chosen=plan.loc[plan['product'].eq(product)].drop_duplicates(['object_key','field_id'])
+    if 'matched_original_timing' in chosen:
+        chosen=chosen.sort_values('matched_original_timing',ascending=False,kind='stable')
     for request in chosen.to_dict('records'):
         new_attempt=False
         existing=valid_checkpoint(request,destination,polygons)
@@ -358,19 +387,26 @@ def retrieve_plan(plan,destination,polygons,*,product=None,max_jobs=30,runner=No
             except Exception as error:status,detail='failed',f'{type(error).__name__}: {error}'
             progress(f"GEFS event {request['event_number']} | {request['member']} | {request['field_id']} | {request['forecast_hour_file_label']}: {status}")
         rows.append({**request,'status':status,'detail':detail})
-        if new_attempt and attempted%10==0:atomic_frame(pd.DataFrame(rows),Path(destination)/'retrieval_status.csv')
+        if new_attempt and attempted%10==0:
+            atomic_json(Path(destination)/'retrieval_progress.json',dict(processed=len(rows),total=len(chosen),
+                attempted_this_pass=attempted,last_event=request['event_number'],last_member=request['member'],
+                last_field=request['field_id'],last_status=status,
+                note='Completed member/field checkpoints are durable; full status table is written at pass end.'))
     result=pd.DataFrame(rows);atomic_frame(result,Path(destination)/'retrieval_status.csv')
     return result
 
 
-def collect_member_values(plan,destination,polygons,*,product):
+def collect_member_values(plan,destination,polygons,*,product,progress=print):
     rows=[]
-    for request in plan.loc[plan['product'].eq(product)].to_dict('records'):
+    requests=plan.loc[plan['product'].eq(product)].to_dict('records')
+    for i,request in enumerate(requests,1):
         saved=valid_checkpoint(request,destination,polygons)
         if saved is None:continue
         for region,value in saved['polygon_values'].items():
             rows.append({**request,'polygon':region,'value':value,'units':saved['units'],
-                'grid_resolution_degrees':saved['grid_resolution_degrees'],'source':'GEFS'})
+                'grid_resolution_degrees':saved['grid_resolution_degrees'],
+                'polygon_cells':saved['polygon_cells'][region],'source':'GEFS'})
+        if i%200==0:progress(f'Collecting validated GEFS scalar checkpoints: {i}/{len(requests)} member/fields.')
     frame=pd.DataFrame(rows);atomic_frame(frame,Path(destination)/'member_values.csv');return frame
 
 
