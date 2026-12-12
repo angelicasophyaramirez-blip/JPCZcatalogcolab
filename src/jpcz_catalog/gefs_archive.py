@@ -5,6 +5,7 @@ The 0.25-degree selected product is inventoried honestly: pressure-level fields
 are never silently replaced by 0.5-degree fields. Decode one record at a time.
 """
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 import numpy as np
 import pandas as pd
@@ -308,9 +310,11 @@ def valid_checkpoint(request, destination, polygons):
     root,identity=checkpoint_paths(request,destination,polygons)
     try:
         saved=json.loads((root/'complete.json').read_text());grid=root/'regional.npz'
-        if saved['identity']!=identity or saved['grid_sha256']!=hashlib.sha256(grid.read_bytes()).hexdigest():return None
+        payload=grid.read_bytes()
+        if saved['identity']!=identity or saved['grid_sha256']!=hashlib.sha256(payload).hexdigest():return None
         if set(saved['polygon_values'])!=set(polygons) or not np.isfinite(list(saved['polygon_values'].values())).all():return None
-        with np.load(grid,allow_pickle=False) as data:
+        # Drive file opens can be slow. Validate exactly the bytes already hashed.
+        with np.load(io.BytesIO(payload),allow_pickle=False) as data:
             if data['value'].shape!=(len(data['lat']),len(data['lon'])) or not np.isfinite(data['value']).all():return None
         return saved
     except (OSError,ValueError,KeyError,TypeError):return None
@@ -362,6 +366,8 @@ def run_bounded_job(request, destination, polygons, *, timeout=240):
 
 
 def retrieve_plan(plan,destination,polygons,*,product=None,max_jobs=30,runner=None,progress=print):
+    if progress is print:
+        progress=lambda message:print(message,flush=True)
     if product is None:
         progress('GEFS field retrieval skipped: pressure-level resolution decision is still pending.')
         return pd.DataFrame()
@@ -370,14 +376,18 @@ def retrieve_plan(plan,destination,polygons,*,product=None,max_jobs=30,runner=No
     chosen=plan.loc[plan['product'].eq(product)].drop_duplicates(['object_key','field_id'])
     if 'matched_original_timing' in chosen:
         chosen=chosen.sort_values('matched_original_timing',ascending=False,kind='stable')
-    for request in chosen.to_dict('records'):
+    reused=0;last_report=time.monotonic()
+    progress(f'GEFS resume: checking {len(chosen)} member/field jobs against saved Drive checkpoints. Cached checks do not download weather data.')
+    for number,request in enumerate(chosen.to_dict('records'),1):
         new_attempt=False
         existing=valid_checkpoint(request,destination,polygons)
-        if existing: status,detail='saved','validated checkpoint'
+        if existing:
+            status,detail='saved','validated checkpoint';reused+=1
         elif max_jobs is not None and attempted>=max_jobs:status,detail='not_attempted','Pass limit reached.'
         else:
             attempted+=1
             new_attempt=True
+            progress(f"GEFS downloading {number}/{len(chosen)} | event {request['event_number']} | {request['member']} | {request['field_id']} | {request['forecast_hour_file_label']} | {reused} saved checkpoints reused")
             try:
                 runner(request,destination,polygons)
                 if valid_checkpoint(request,destination,polygons) is None:raise ValueError('Incomplete worker checkpoint.')
@@ -387,8 +397,13 @@ def retrieve_plan(plan,destination,polygons,*,product=None,max_jobs=30,runner=No
             except Exception as error:status,detail='failed',f'{type(error).__name__}: {error}'
             progress(f"GEFS event {request['event_number']} | {request['member']} | {request['field_id']} | {request['forecast_hour_file_label']}: {status}")
         rows.append({**request,'status':status,'detail':detail})
-        if new_attempt and attempted%10==0:
+        report_due=number%25==0 or time.monotonic()-last_report>=15 or number==len(chosen)
+        if report_due:
+            progress(f'GEFS progress: {number}/{len(chosen)} checked; {reused} saved checkpoints reused; {attempted} retrievals attempted this pass.')
+            last_report=time.monotonic()
+        if report_due or (new_attempt and attempted%10==0):
             atomic_json(Path(destination)/'retrieval_progress.json',dict(processed=len(rows),total=len(chosen),
+                reused_this_pass=reused,updated_utc=pd.Timestamp.now(tz='UTC').isoformat(),
                 attempted_this_pass=attempted,last_event=request['event_number'],last_member=request['member'],
                 last_field=request['field_id'],last_status=status,
                 note='Completed member/field checkpoints are durable; full status table is written at pass end.'))
@@ -397,16 +412,19 @@ def retrieve_plan(plan,destination,polygons,*,product=None,max_jobs=30,runner=No
 
 
 def collect_member_values(plan,destination,polygons,*,product,progress=print):
+    if progress is print:
+        progress=lambda message:print(message,flush=True)
     rows=[]
     requests=plan.loc[plan['product'].eq(product)].to_dict('records')
+    progress(f'GEFS scalar export: validating {len(requests)} saved member/field checkpoints; no weather downloads in this stage.')
     for i,request in enumerate(requests,1):
         saved=valid_checkpoint(request,destination,polygons)
+        if i%25==0 or i==len(requests):progress(f'Collecting validated GEFS scalar checkpoints: {i}/{len(requests)} member/fields.')
         if saved is None:continue
         for region,value in saved['polygon_values'].items():
             rows.append({**request,'polygon':region,'value':value,'units':saved['units'],
                 'grid_resolution_degrees':saved['grid_resolution_degrees'],
                 'polygon_cells':saved['polygon_cells'][region],'source':'GEFS'})
-        if i%200==0:progress(f'Collecting validated GEFS scalar checkpoints: {i}/{len(requests)} member/fields.')
     frame=pd.DataFrame(rows);atomic_frame(frame,Path(destination)/'member_values.csv');return frame
 
 

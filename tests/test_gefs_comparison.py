@@ -169,6 +169,26 @@ def test_resolution_pending_never_calls_retrieval(tmp_path):
     assert g.retrieve_plan(pd.DataFrame(),tmp_path,{},product=None,runner=forbidden,progress=lambda _:None).empty
 
 
+def test_cached_resume_reports_progress_and_never_downloads(tmp_path,monkeypatch):
+    schedule=c.comparison_schedule(cases(),days=(1,),all_cycles=False)
+    plan=g.inventory_plan(schedule,products=('0p50',),members=g.PERTURBED_MEMBERS[:13])
+    monkeypatch.setattr(g,'valid_checkpoint',lambda *args:{'complete':True})
+    def forbidden(*args):pytest.fail('Validated saved members must not be downloaded again.')
+    messages=[]
+    status=g.retrieve_plan(plan,tmp_path,{},product='0p50',runner=forbidden,progress=messages.append)
+    assert len(status)==26 and status.status.eq('saved').all()
+    assert messages[0].startswith('GEFS resume: checking 26')
+    assert any('25/26 checked; 25 saved checkpoints reused; 0 retrievals' in m for m in messages)
+    progress=json.loads((tmp_path/'retrieval_progress.json').read_text())
+    assert progress['processed']==26 and progress['reused_this_pass']==26
+    assert progress['attempted_this_pass']==0 and progress['updated_utc']
+    # Export progress must also remain visible when no valid grids are found.
+    monkeypatch.setattr(g,'valid_checkpoint',lambda *args:None)
+    messages.clear()
+    assert g.collect_member_values(plan,tmp_path,{},product='0p50',progress=messages.append).empty
+    assert any('26/26' in m for m in messages)
+
+
 def test_metadata_limit_is_enforced_even_with_corrupt_cached_indexes(tmp_path):
     schedule=c.comparison_schedule(cases(),days=(1,),all_cycles=False)
     plan=g.inventory_plan(schedule,products=('0p50',),members=('gep01','gep02'))

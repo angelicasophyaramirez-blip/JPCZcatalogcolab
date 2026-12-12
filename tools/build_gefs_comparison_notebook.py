@@ -189,6 +189,7 @@ INCLUDE_CONTROL=False
 MEMBER_FIELDS_PER_RUN=None  # All missing jobs; set 60 for a bounded pilot pass.
 if RUN_GEFS_RETRIEVAL and GEFS_PRODUCT!='pending':
     members=(*gefs.PERTURBED_MEMBERS,'gec00') if INCLUDE_CONTROL else gefs.PERTURBED_MEMBERS
+    print('Building the GEFS member/field plan; saved checkpoints will be checked before downloads.',flush=True)
     retrieval_plan=gefs.inventory_plan(schedule,products=(GEFS_PRODUCT,),members=members)
     status=gefs.retrieve_plan(retrieval_plan,COMPARISON_DIR/'gefs',POLYGONS,
         product=GEFS_PRODUCT,max_jobs=MEMBER_FIELDS_PER_RUN)
